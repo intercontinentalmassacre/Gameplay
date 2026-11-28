@@ -12,6 +12,7 @@ import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.CustomGameScanner
 import app.gamenative.utils.FileUtils
 import app.gamenative.utils.SteamUtils
+import app.gamenative.utils.installscript.InstallScriptExecutor
 import com.winlator.container.Container
 import com.winlator.core.ProcessHelper
 import java.io.File
@@ -27,29 +28,24 @@ internal object BuranGameLaunch {
     private const val PREFERENCES = "local_game_runtimes"
     private const val WINE_DESKTOP = "wine-desktop:"
     private const val FRAMEGEN_2X = "framegen-2x:"
-    enum class Runtime(val key: String) {
-        WINLATOR(""), BUNDLED(""), STEAM_CLIENT("steam-client:"), INSTALLED_PROTON("installed-proton:"),
-    }
-
+    private const val FRAMEGEN_MULTIPLIER = "framegen-multiplier:"
+    enum class Runtime { WINLATOR, BURAN }
     fun isAvailable(): Boolean = BuildConfig.MODERN_ANDROID && "arm64-v8a" in Build.SUPPORTED_ABIS
 
     fun isSelected(context: Context, appId: String): Boolean =
         isAvailable() && context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(appId, false)
 
     fun selection(context: Context, appId: String): Runtime {
-        if (!isSelected(context, appId)) return Runtime.WINLATOR
-        val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-        return when {
-            preferences.getBoolean(Runtime.STEAM_CLIENT.key + appId, false) -> Runtime.STEAM_CLIENT
-            preferences.getBoolean(Runtime.INSTALLED_PROTON.key + appId, false) -> Runtime.INSTALLED_PROTON
-            else -> Runtime.BUNDLED
-        }
+        return if (isSelected(context, appId)) Runtime.BURAN else Runtime.WINLATOR
     }
+
+    private fun previouslyUsedSteam(context: Context, appId: String) =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("steam-client:" + appId, false)
 
     fun observeSelection(context: Context, appId: String): Flow<Runtime> = callbackFlow {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == appId || Runtime.entries.any { it.key + appId == key }) {
+            if (key == null || key == appId) {
                 trySend(selection(context, appId))
             }
         }
@@ -61,42 +57,52 @@ internal object BuranGameLaunch {
     fun select(context: Context, appId: String, runtime: Runtime) {
         val editor = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
         if (runtime != Runtime.WINLATOR) editor.putBoolean(appId, true) else editor.remove(appId)
-        for (option in listOf(Runtime.STEAM_CLIENT, Runtime.INSTALLED_PROTON)) {
-            val key = option.key + appId
-            if (runtime == option) editor.putBoolean(key, true) else editor.remove(key)
-        }
         editor.apply()
     }
 
-    fun wineDesktop(context: Context, appId: String, runtime: Runtime): Boolean =
+    fun wineDesktop(context: Context, appId: String): Boolean =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            .getBoolean(WINE_DESKTOP + appId, runtime == Runtime.STEAM_CLIENT)
+            .getBoolean(WINE_DESKTOP + appId, ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM)
 
     fun setWineDesktop(context: Context, appId: String, enabled: Boolean) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .edit().putBoolean(WINE_DESKTOP + appId, enabled).apply()
     }
 
-    fun framegenEnabled(context: Context, appId: String): Boolean =
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(FRAMEGEN_2X + appId, false)
+    private fun framegenMultiplier(context: Context, appId: String): Int {
+        val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        val legacy = if (preferences.getBoolean(FRAMEGEN_2X + appId, false)) 2 else 1
+        return preferences.getInt(FRAMEGEN_MULTIPLIER + appId, legacy)
+            .takeIf { it in setOf(1, 2, 4, 6) } ?: legacy
+    }
 
-    fun setFramegenEnabled(context: Context, appId: String, enabled: Boolean) {
+    fun setFramegenMultiplier(context: Context, appId: String, multiplier: Int) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            .edit().putBoolean(FRAMEGEN_2X + appId, enabled).apply()
+            .edit()
+            .putInt(FRAMEGEN_MULTIPLIER + appId, multiplier)
+            .putBoolean(FRAMEGEN_2X + appId, multiplier > 1)
+            .apply()
+    }
+
+    private fun Intent.putFramegenMultiplier(context: Context, appId: String) {
+        val multiplier = framegenMultiplier(context, appId)
+        putExtra("framegenMultiplier", multiplier)
+        putExtra("buranFramegen2x", multiplier > 1)
     }
 
     fun playIntent(
         context: Context,
         appId: String,
         container: Container?,
-        runtime: Runtime = selection(context, appId),
     ): Intent? {
         if (!isAvailable()) return null
-        val permitsArm64Ec = runtime == Runtime.STEAM_CLIENT || runtime == Runtime.INSTALLED_PROTON
+        val explicitClient = previouslyUsedSteam(context, appId) ||
+            container?.isLaunchBionicSteam == true || container?.isLaunchRealSteam == true
+        val permitsArm64Ec = BuranInstalledProton.configuredVersion(container) != null || explicitClient
         if (ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM) {
-            return steamPlayIntent(context, appId, container, permitsArm64Ec)?.apply {
-                putExtra("wineDesktop", wineDesktop(context, appId, runtime))
-                putExtra("buranFramegen2x", framegenEnabled(context, appId))
+            return steamPlayIntent(context, appId, container, permitsArm64Ec, explicitClient)?.apply {
+                putExtra("wineDesktop", wineDesktop(context, appId))
+                putFramegenMultiplier(context, appId)
             }
         }
         val folder = CustomGameScanner.getFolderPathFromAppId(appId)
@@ -130,12 +136,12 @@ internal object BuranGameLaunch {
             ItchArgCodec.decode(container.getExtra(LocalContainerLaunch.EXTRA_LAUNCH_ARGS))
         } else emptyList()
         return playIntent(context, appId, files, folder.name, args, permitsArm64Ec)?.apply {
-            putExtra("wineDesktop", wineDesktop(context, appId, runtime))
-            putExtra("buranFramegen2x", framegenEnabled(context, appId))
+            putExtra("wineDesktop", wineDesktop(context, appId))
+            putFramegenMultiplier(context, appId)
         }
     }
 
-    private fun steamPlayIntent(context: Context, appId: String, container: Container?, permitsArm64Ec: Boolean): Intent? {
+    private fun steamPlayIntent(context: Context, appId: String, container: Container?, permitsArm64Ec: Boolean, explicitClient: Boolean): Intent? {
         if (container?.platform.equals(Container.PLATFORM_ANDROID, ignoreCase = true)) return null
         val gameId = ContainerUtils.extractGameIdFromContainerId(appId)
         val info = SteamService.getAppInfoOf(gameId) ?: return null
@@ -156,7 +162,15 @@ internal object BuranGameLaunch {
             ProcessHelper.splitCommand(container?.execArgs.orEmpty())
         val workingDirectory = launchInfo?.workingDir.orEmpty().trim().replace('\\', '/').trimEnd('/')
         return playIntent(context, appId, GameFiles(root, target), info.name, args, permitsArm64Ec)?.apply {
+            val plugins = target.parentFile.resolve(target.nameWithoutExtension + "_Data/Plugins")
+            val steamApi = listOf(target.parentFile, root, plugins, plugins.resolve("x86"), plugins.resolve("x86_64")).any { dir ->
+                listOf("steam_api.dll", "steam_api64.dll").any { dir.resolve(it).isFile }
+            }
+            putExtra("usesSteamClient", explicitClient)
+            putExtra("hasSteamApi", steamApi)
             putExtra("steamAppId", gameId)
+            val scripts = InstallScriptExecutor.embeddedScriptPaths(info, root)
+            if (scripts.isNotEmpty()) putStringArrayListExtra("buranSteamInstallScripts", ArrayList(scripts))
             if (workingDirectory.isNotEmpty()) putExtra("workingDirectory", workingDirectory)
             container?.rootDir?.let { File(it, ".wine/drive_c/users/xuser").canonicalFile }
                 ?.takeIf { it.isDirectory }?.let { putExtra("steamUserDirectory", it.path) }

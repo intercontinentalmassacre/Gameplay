@@ -23,7 +23,8 @@ struct pad_state {
 struct gameplay_pad {
     _Atomic uint32_t sequence;
     struct pad_state state;
-    uint8_t rumble[8];
+    uint16_t rumble_low, rumble_high;
+    _Atomic uint32_t rumble_sequence;
     _Atomic uint32_t connected;
 };
 
@@ -32,7 +33,7 @@ _Static_assert(offsetof(struct gameplay_pad, state) == 4, "Gameplay payload");
 _Static_assert(offsetof(struct gameplay_pad, connected) == 40, "Gameplay connection flag");
 _Static_assert(sizeof(struct gameplay_pad) == 44, "Gameplay used bytes");
 
-static const struct gameplay_pad *shared;
+static struct gameplay_pad *shared;
 static int local_writer;
 static SDL_Joystick *joystick;
 static SDL_JoystickID instance = -1;
@@ -46,6 +47,16 @@ static SDL_JoystickID instance = -1;
 #define DECLARE(function) static __typeof__(&function) p_##function;
 SDL_FUNCTIONS(DECLARE)
 #undef DECLARE
+
+static int SDLCALL rumble(void *unused, Uint16 low, Uint16 high)
+{
+    (void)unused;
+    shared->rumble_low = low;
+    shared->rumble_high = high;
+    atomic_fetch_add_explicit(&shared->rumble_sequence, 1, memory_order_release);
+    syscall(SYS_futex, &shared->rumble_sequence, FUTEX_WAKE, 1, NULL, NULL, 0);
+    return 0;
+}
 
 static void apply_state(int connected, const struct pad_state *state)
 {
@@ -72,6 +83,7 @@ static void apply_state(int connected, const struct pad_state *state)
             .vendor_id = 0x045e, .product_id = 0x028e,
             .button_mask = 0x7fff, .axis_mask = 0x3f,
             .name = "Xbox 360 Controller",
+            .Rumble = local_writer ? rumble : NULL,
         };
         int index = p_SDL_JoystickAttachVirtualEx(&description);
         if (index >= 0) {
@@ -122,14 +134,14 @@ static void *start_pad(void *unused)
     if (!path || !*path) return NULL;
     local_writer = getenv("BURAN_GAMEPAD_LOCAL") != NULL;
 
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, (local_writer ? O_RDWR : O_RDONLY) | O_CLOEXEC);
     if (fd == -1) return NULL;
     struct stat file;
     if (fstat(fd, &file) == -1 || !S_ISREG(file.st_mode) || file.st_size != SHM_SIZE) {
         close(fd);
         return NULL;
     }
-    void *mapping = mmap(NULL, SHM_SIZE, PROT_READ, MAP_SHARED, fd, 0);
+    void *mapping = mmap(NULL, SHM_SIZE, PROT_READ | (local_writer ? PROT_WRITE : 0), MAP_SHARED, fd, 0);
     close(fd);
     if (mapping == MAP_FAILED) return NULL;
     shared = mapping;

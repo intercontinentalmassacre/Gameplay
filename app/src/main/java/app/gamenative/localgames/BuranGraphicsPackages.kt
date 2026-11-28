@@ -71,6 +71,9 @@ internal object BuranGraphicsPackages {
                 val files = bundledOrCachedDxvk(context, selectedVersion)
                 if (files.isNotEmpty()) graphics.putStringArrayList("dxvkFiles", ArrayList(files))
             }
+            check(selectedVersion.isBlank() || graphics.containsKey("dxvkFiles")) {
+                context.getString(app.gamenative.R.string.buran_dxvk_unavailable, selectedVersion)
+            }
             if (graphics.containsKey("dxvkFiles")) {
                 graphics.putString("dxvkVersion", selectedVersion)
                 val env = dxvkEnvironment(dxvkConfig, container.envVars)

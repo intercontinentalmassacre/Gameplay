@@ -542,7 +542,7 @@ internal object BoxRuntime {
                 val controller = PhysicalGamepad.gameplaySharedFile(context)
                 val localController = display["XAUTHORITY"]?.let { File(it).parentFile }
                     ?.resolve(PhysicalGamepad.FILE_NAME)
-                if (controller != null) {
+                if (localController?.isFile != true && controller != null) {
                     val guestController = "/tmp/buran-gameplay-pad.mem"
                     bind("${controller.path}:$guestController")
                     env["BURAN_GAMEPAD_SHM"] = guestController
@@ -585,6 +585,7 @@ internal object BoxRuntime {
             }
         }
         external?.let { env.putAll(it.environment) }
+        env.putAll(display.filterKeys { it.startsWith("SDL_") })
         external?.steamAppId?.let { id ->
             env["SteamAppId"] = id.toString()
             env["SteamGameId"] = id.toString()

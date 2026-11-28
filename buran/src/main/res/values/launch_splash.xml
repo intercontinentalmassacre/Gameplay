@@ -1,0 +1,5 @@
+<resources>
+    <string name="buran_launch_taking_longer">Still preparing the environment…</string>
+    <string name="buran_installing_dependencies">Installing game components…</string>
+    <string name="buran_launching_game">Starting the game…</string>
+</resources>

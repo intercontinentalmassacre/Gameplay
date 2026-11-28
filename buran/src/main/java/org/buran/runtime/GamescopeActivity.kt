@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
@@ -23,7 +25,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -45,12 +46,18 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 import kotlin.concurrent.thread
+import kotlin.math.max
+import kotlin.math.min
 
 class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     private lateinit var host: GamescopeHostView
-    private lateinit var status: TextView
+    private var gameContent: GamescopeGameWindow.Content? = null
+    private val contentViewport = RectF()
+    private var viewportMask: View? = null
+    var scalingMode = "fit"
+        private set
+    private lateinit var status: LaunchSplash
     private lateinit var returnToLibrary: Button
-    private lateinit var cancelDependencyInstall: Button
     private var performanceHud: GamescopePerformanceHud? = null
     private var performanceHudEnabled = false
     private var performanceHudWantsFps = true
@@ -80,6 +87,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     private var mangoHudAvailable = false
     private var mangoHudShown = false
     private var physicalGamepad: PhysicalGamepad? = null
+    private var padRumble: BuranPadRumble? = null
     @Volatile private var sessionInputReady = false
     private var dependencyInputReady = false
     @Volatile private var closing = false
@@ -114,21 +122,40 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
             return
         }
         ownsProcess = true
-        if (gameId != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        status = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.BLACK)
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            text = "Подготовка экрана Gamescope…"
+        if (isBuranEmbedded) {
+            gameId?.let { id ->
+                val savedMode = buranPreferences("game-scaling", MODE_PRIVATE).getString(id, null)
+                if (savedMode != null && savedMode in scalingModes) scalingMode = savedMode
+            }
         }
+        if (gameId != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        status = LaunchSplash(this, intent.getStringExtra("title")).apply { stage("Подготовка экрана Gamescope…") }
         host = GamescopeHostView(this, ::startSession, ::onHostFailure, driverOverride = {
             TurnipDrivers.fromGameplay(this, intent.getBundleExtra(DxvkComponents.EXTRA))
-        }, framegen2x = intent.getBooleanExtra("buranFramegen2x", false),
+        }, framegenMultiplier = intent.getIntExtra("framegenMultiplier", if (intent.getBooleanExtra("buranFramegen2x", false)) 2 else 1),
             onFramegenStatus = ::publishFramegenStatus)
+        host.setMouseDisabled(intent.getBundleExtra("buran.controllerInput")?.getBoolean("disableMouseInput") == true)
         host.holder.addCallback(this)
         setContentView(FrameLayout(this).apply {
             addView(host)
+            if (isBuranEmbedded && gameId != null) {
+                viewportMask = object : View(context) {
+                    override fun onDraw(canvas: Canvas) {
+                        if (gameContent == null || contentViewport.isEmpty) return
+                        val checkpoint = canvas.save()
+                        canvas.clipOutRect(contentViewport)
+                        canvas.drawColor(Color.BLACK)
+                        canvas.restoreToCount(checkpoint)
+                    }
+
+                    override fun onTouchEvent(event: MotionEvent): Boolean =
+                        gameContent != null && !contentViewport.contains(event.x, event.y)
+                }.also { mask ->
+                    mask.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(mask, FrameLayout.LayoutParams(-1, -1))
+                }
+                host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateViewport() }
+            }
             if (gameId != null) {
                 val margin = (8 * resources.displayMetrics.density).toInt()
                 performanceHud = GamescopePerformanceHud(context, { performanceFps }, { generatedFps }).also { hud ->
@@ -149,14 +176,8 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
             if (intent.getBooleanExtra("standaloneMouse", false)) host.mouse = StandaloneMouse(this, host)
             else if (intent.hasExtra(GAMEPLAY_SESSION_STATUS)) {
                 host.mouse = StandaloneMouse(this, host, showToggle = false, touchSensitivity = touchSensitivity)
+                host.setDirectTouch(intent.getBundleExtra("buran.controllerInput")?.getBoolean("touchscreenMode", true) ?: true)
             }
-            cancelDependencyInstall = Button(context).apply {
-                setText(R.string.buran_cancel_dependency_install)
-                isAllCaps = false
-                visibility = View.GONE
-                setOnClickListener { requestStop() }
-            }
-            addView(cancelDependencyInstall, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
             if (gameId != null) {
                 sessionMenu = GameSessionMenu(this, ::setMenuOpen, ::toggleLocalPerformanceHud,
                     { setMangoHudEnabled(!mangoHudEnabled) }, ::setCompanionFpsLimit, ::requestStop)
@@ -219,10 +240,10 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     BionicSteamRuntime.resolve(applicationContext, it)
                 }
                 if (bionicSteam == null && engine == WindowsEngine.FEX && state != null && WindowsProbe.needsPreparation(state)) {
-                    runOnUiThread { if (!closing) status.text = "Подготавливаем системные файлы Wine…" }
+                    runOnUiThread { if (!closing) status.stage("Подготавливаем системные файлы Wine…") }
                     WindowsProbe.prepareContainer(applicationContext, state, cpu.fexSystem32)
                     if (closing || stopRequested || hostFailure != null) return@thread
-                    runOnUiThread { if (!closing) status.text = "Подготовка экрана Gamescope…" }
+                    runOnUiThread { if (!closing) status.stage("Подготовка экрана Gamescope…") }
                 }
                 val process = GamescopeRuntime.start(applicationContext, view.runtimeDirectory, view.displayName,
                     sharedPixmaps = bionicSteam != null && game != null)
@@ -240,14 +261,15 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     File(x11.getValue("XAUTHORITY")).parentFile!!.resolve("audio.pcm")
                 } else null
                 val display = x11.toMutableMap()
+                display.putAll(BuranControllerInput.sdlEnvironment(intent.getBundleExtra(BuranControllerInput.EXTRA)?.getString("api")))
                 if (audioSocket != null) display["BURAN_AUDIO_SOCKET"] = audioSocket.path
                 if (game != null && gameDxvk && engine == WindowsEngine.BOX64) {
                     mangoHud = MangoHudOverlay(companionSessionId)
                     display[MangoHudOverlay.CONTROL] = mangoHud.socketName
                 }
                 val needsLocalBoxController = gameDxvk && engine == WindowsEngine.BOX64 &&
-                    PhysicalGamepad.gameplaySharedFile(applicationContext) == null
-                if (game != null && (bionicSteam != null || needsLocalBoxController)) {
+                    (isBuranEmbedded || PhysicalGamepad.gameplaySharedFile(applicationContext) == null)
+                if (game != null && (bionicSteam != null || needsLocalBoxController || isBuranEmbedded)) {
                     val directory = checkNotNull(File(x11.getValue("XAUTHORITY")).parentFile)
                     val controllerFile = if (bionicSteam != null) {
                         val base = directory.resolve("buran-pad")
@@ -255,15 +277,18 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                         check(shared.mkdirs() || shared.isDirectory)
                         display["EVSHIM_BASE_PATH"] = base.path
                         shared.resolve("gamepad.mem")
-                    } else {
+                    } else if (needsLocalBoxController) {
                         directory.resolve(PhysicalGamepad.FILE_NAME)
-                    }
-                    val controller = PhysicalGamepad(applicationContext, controllerFile)
+                    } else null
+                    val controller = PhysicalGamepad(applicationContext, controllerFile, ::openQuickMenu, ::requestControllerKeyboard)
                     runOnUiThread {
                         if (closing || stopRequested || hostFailure != null) {
                             controller.close()
                         } else {
                             physicalGamepad = controller
+                            padRumble = controllerFile?.let { file -> BuranPadRumble(applicationContext, file,
+                                intent.getBundleExtra("buran.controllerInput")) { controller.selectedDeviceId } }
+                            controller.setBindings(intent.getBundleExtra(GAMEPLAY_PHYSICAL_CONTROLLER))
                             controller.listen()
                             updatePhysicalGamepad()
                         }
@@ -280,7 +305,10 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 }
                 val nativeSteam = bionicSteam
                 val dependencies = external?.let {
-                    SteamInstallDependencies.resolve(intent.getBundleExtra(SteamInstallDependencies.EXTRA), it)
+                    SteamInstallDependencies.resolve(
+                        applicationContext, it.directory, if (nativeSteam != null) 64 else engine.bits,
+                        intent.getStringArrayListExtra(GAMEPLAY_STEAM_INSTALL_SCRIPTS).orEmpty(),
+                    )
                 }
                 if (dependencies != null && nativeSteam == null && engine != WindowsEngine.FEX) {
                     dependencyProgress = File.createTempFile(
@@ -327,7 +355,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     audio = GameAudio(audioSocket) { gameplayForeground() && !menuOpen && !guestPaused }
                 }
                 if (requiresMono && game != null && !BoxRuntime.monoInstalled(checkNotNull(containerState))) {
-                    runOnUiThread { if (!closing) status.text = "Устанавливаем Wine Mono для ${game.exe.substringAfterLast('/')}…" }
+                    runOnUiThread { if (!closing) status.stage("Устанавливаем Wine Mono для ${game.exe.substringAfterLast('/')}…") }
                     while (!guest.waitFor(250, TimeUnit.MILLISECONDS) &&
                         !BoxRuntime.monoInstalled(containerState)
                     ) {
@@ -339,7 +367,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 runOnUiThread {
                     if (!closing && !stopRequested && hostFailure == null) {
                         hideDependencyInput()
-                        status.visibility = View.GONE
+                        if (gameWindow == null || desktop) status.hide()
                         host.mouse?.ready()
                         menuAvailable = sessionMenu != null
                         sessionMenu?.display(menuAvailable, menuOpen)
@@ -356,6 +384,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 var sendingFps = false
                 var nextFpsReport = 0L
                 var measuringFps = false
+                var previousContent: GamescopeGameWindow.Content? = null
                 while (!guest.waitFor(250, TimeUnit.MILLISECONDS)) {
                     if (closing || stopRequested || hostFailure != null) return@thread
                     val demand = fpsDemand
@@ -407,7 +436,23 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     check(process.isAlive) { "Gamescope завершился с кодом ${process.exitValue()}" }
                     gameWindow?.let { monitor ->
                         val finished = try {
-                            monitor.isReady().also { if (it) sendEvent("window_ready") }
+                            if (isBuranEmbedded) {
+                                val content = monitor.content()
+                                if (content != null && content != previousContent) {
+                                    if (previousContent == null) sendEvent("window_ready")
+                                    previousContent = content
+                                    runOnUiThread {
+                                        if (!closing && !stopRequested) {
+                                            gameContent = content
+                                            updateViewport()
+                                            status.hide()
+                                        }
+                                    }
+                                }
+                                false
+                            } else {
+                                monitor.isReady().also { if (it) { sendEvent("window_ready"); runOnUiThread { status.hide() } } }
+                            }
                         } catch (error: Exception) {
                             Log.w("BuranWindow", "Lost game window monitor", error)
                             true
@@ -528,18 +573,24 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
         statusReceiver.send(1, Bundle().apply {
             val controls = channel.companionReceiver(::requestStop, host::setMouseDisabled, host::setDirectTouch,
                 ::requestRestart, ::setOutputFpsEnabled, ::setCompanionFpsLimit, ::setCompanionPerformanceHud,
-                ::setMangoHudEnabled, host::setFramegenEnabled)
+                ::setMangoHudEnabled, host::setFramegenMultiplier, ::setScaling,
+                { physicalGamepad?.setBindings(it) })
             putParcelable("companionControls", controls.platformReceiver())
             putString("sessionId", companionSessionId)
             putStringArrayList("capabilities",
                 arrayListOf("keyboard", "disableMouse", "touchscreenMode", "restart", "outputFps", "fpsLimit", "performanceHud")
-                    .apply { if (host.framegenAvailable) add("framegen2x") })
-            putBoolean("mouseDisabled", false)
-            putBoolean("touchscreen", true)
+                    .apply {
+                        if (isBuranEmbedded) add("scaling")
+                        if (host.framegenAvailable) add("framegen2x")
+                        if (host.supportsFramegenMultipliers) add("framegenMultipliers")
+                    })
+            putBoolean("mouseDisabled", host.mouseDisabled)
+            putBoolean("touchscreen", host.mouse?.usesRelativeTouch != true)
             putFloat("touchSensitivity", touchSensitivity)
             putBoolean("outputFps", false)
             putBoolean("performanceHud", false)
             putInt("fpsLimit", 0)
+            putString("scalingMode", scalingMode)
             putFramegenStatus(host.framegenStatus)
         })
     }
@@ -555,6 +606,8 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
 
     private fun Bundle.putFramegenStatus(status: GamescopeHostView.FramegenStatus) {
         putBoolean("framegenRequested", status.requested)
+        putInt("framegenRequestedMultiplier", status.multiplier)
+        putInt("framegenActiveMultiplier", if (status.active) status.multiplier else 1)
         putBoolean("framegenActive", status.active)
         status.error?.let { putString("framegenError", it) }
     }
@@ -606,6 +659,8 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
         gameplayInput = null
         companionInput?.close()
         companionInput = null
+        padRumble?.close()
+        padRumble = null
         physicalGamepad?.close()
         physicalGamepad = null
     }
@@ -710,9 +765,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
         runOnUiThread {
             if (dependencyInputReady || closing || stopRequested || hostFailure != null) return@runOnUiThread
             dependencyInputReady = true
-            status.visibility = View.GONE
-            cancelDependencyInstall.setText(R.string.buran_cancel_dependency_install)
-            cancelDependencyInstall.visibility = View.VISIBLE
+            status.stage(getString(R.string.buran_installing_dependencies))
             host.mouse?.ready()
             updateGameInput()
         }
@@ -721,19 +774,52 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     private fun showShaderPrewarm() {
         runOnUiThread {
             if (closing || stopRequested || hostFailure != null) return@runOnUiThread
-            status.setText(R.string.buran_shader_prewarm)
-            status.visibility = View.VISIBLE
-            cancelDependencyInstall.setText(android.R.string.cancel)
-            cancelDependencyInstall.visibility = View.VISIBLE
+            status.stage(getString(R.string.buran_shader_prewarm))
         }
     }
 
     private fun hideDependencyInput() {
         dependencyInputReady = false
-        cancelDependencyInstall.visibility = View.GONE
+        status.stage(getString(R.string.buran_launching_game))
     }
 
     private fun gameplayForeground() = resumed || (visible && intent.hasExtra(GAMEPLAY_SESSION_STATUS))
+
+    fun setScaling(mode: String) {
+        if (!isBuranEmbedded || mode !in scalingModes || scalingMode == mode) return
+        scalingMode = mode
+        gameId?.let { buranPreferences("game-scaling", MODE_PRIVATE).edit().putString(it, mode).apply() }
+        updateViewport()
+    }
+
+    private fun updateViewport() {
+        val content = gameContent ?: return
+        val width = host.width.toFloat()
+        val height = host.height.toFloat()
+        if (width <= 0 || height <= 0) return
+        val fitX = width / content.width
+        val fitY = height / content.height
+        val scale = when (scalingMode) {
+            "center" -> 1f
+            "fill" -> max(fitX, fitY)
+            else -> min(fitX, fitY)
+        }
+        val viewportWidth = if (scalingMode == "stretch") width else content.width * scale
+        val viewportHeight = if (scalingMode == "stretch") height else content.height * scale
+        val left = (width - viewportWidth) / 2
+        val top = (height - viewportHeight) / 2
+        contentViewport.set(left, top, left + viewportWidth, top + viewportHeight)
+
+        // Transform the full surface so Android also maps direct touches into its original coordinates.
+        host.pivotX = 0f
+        host.pivotY = 0f
+        host.scaleX = viewportWidth / (width * content.source.width())
+        host.scaleY = viewportHeight / (height * content.source.height())
+        host.translationX = left - content.source.left * width * host.scaleX
+        host.translationY = top - content.source.top * height * host.scaleY
+        viewportMask?.invalidate()
+        host.mouse?.updateViewport(content.source, contentViewport)
+    }
 
     private fun profileInputActive() = resumed && visibleGameInput()
 
@@ -757,6 +843,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
         gameplayInput?.setActive(false)
         companionInput?.setActive(false)
         physicalGamepad?.setActive(false)
+        padRumble?.setActive(false)
     }
 
     private fun setMenuOpen(open: Boolean) {
@@ -794,7 +881,16 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     }
 
     private fun updatePhysicalGamepad() {
-        physicalGamepad?.setActive(hasWindowFocus() && profileInputActive())
+        val active = hasWindowFocus() && profileInputActive()
+        physicalGamepad?.setActive(active)
+        padRumble?.setActive(active)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestControllerKeyboard() {
+        val receiver = intent.getParcelableExtra<ResultReceiver>(GAMEPLAY_SESSION_STATUS) ?: return
+        if (!dualScreenControls) openQuickMenu()
+        receiver.send(17, Bundle().apply { putString("sessionId", companionSessionId) })
     }
 
     private fun gameBack() {
@@ -842,6 +938,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
         if (restartRequested && outcome == GameLaunchResult.Outcome.STOPPED) {
             result.putExtra(GAMEPLAY_RESTART_GAME, true)
             result.putExtra("buranFramegen2x", host.framegenStatus.requested)
+            result.putExtra("framegenMultiplier", host.framegenStatus.multiplier)
         }
         setResult(RESULT_OK, result)
         finish()
@@ -879,8 +976,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
         if (worker == null) {
             finishGame(id, GameLaunchResult.Outcome.STOPPED)
         } else {
-            status.text = "Завершаем игровую сессию…"
-            status.visibility = View.VISIBLE
+            status.stage("Завершаем игровую сессию…")
             interruptSession()
         }
     }
@@ -902,8 +998,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 host.mouse?.foreground(false)
                 returnToLibrary.visibility = View.VISIBLE
                 returnToLibrary.requestFocus()
-                status.text = error.localizedMessage ?: "Не удалось запустить Gamescope"
-                status.visibility = View.VISIBLE
+                status.fail(error.localizedMessage ?: "Не удалось запустить Gamescope")
             }
         }
     }
@@ -967,6 +1062,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     }
 
     companion object {
+        private val scalingModes = setOf("center", "fit", "fill", "stretch")
         private const val engineExtra = "windowsEngine"
         private const val desktopExtra = "wineDesktop"
         private const val dxvkExtra = "dxvkCheck"

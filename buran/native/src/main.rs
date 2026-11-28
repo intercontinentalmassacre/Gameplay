@@ -84,6 +84,28 @@ fn execute(args: &[OsString]) -> io::Result<()> {
                 io::stdin().lock(),
             )
         }
+        [op, game, language, bits, scripts @ ..] if op == "game-dependencies" => {
+            let bits = bits
+                .to_str()
+                .and_then(|value| value.parse().ok())
+                .filter(|bits| *bits == 32 || *bits == 64)
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "expected 32 or 64 bits")
+                })?;
+            let scripts: Vec<_> = scripts
+                .iter()
+                .filter_map(|script| script.to_str().map(str::to_owned))
+                .collect();
+            let plan = buran::game_dependencies::resolve(
+                Path::new(game),
+                &language.to_string_lossy(),
+                bits,
+                &scripts,
+            )?;
+            let mut output = io::BufWriter::new(io::stdout().lock());
+            buran::game_dependencies::write(&plan, &mut output)?;
+            output.flush()
+        }
         [op, game] if op == "game-executables" => {
             let paths = buran::game_import::game_executables(Path::new(game))?;
             let mut output = io::BufWriter::new(io::stdout().lock());
@@ -118,7 +140,7 @@ fn execute(args: &[OsString]) -> io::Result<()> {
         [op] if op == "probe" => probe(),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran import-file STAGING RELATIVE_PATH | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
+            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
         )),
     }
 }

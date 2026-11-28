@@ -48,6 +48,8 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
     sourceSets.main.assets.srcDir(new File(runtime, 'assets'))
+    sourceSets.main.assets.srcDir(file('prebuilt/framegen/assets'))
+    sourceSets.main.jniLibs.srcDir(file('prebuilt/framegen/jniLibs'))
     sourceSets.main.jniLibs.srcDir(new File(runtime, 'jniLibs'))
     sourceSets.main.jniLibs.srcDir(dri3Jni)
     if (vendorSteam != null) sourceSets.debug.assets.srcDir(vendorSteamAssets)
@@ -174,6 +176,7 @@ if (!cached.isDirectory()) {
 }
 tasks.named('preBuild').configure { dependsOn verifyRuntime, buildDri3Bridge }
 dependencies {
+    implementation libs.libarchive.android
     implementation libs.apache.compress
     implementation libs.xz
     implementation(libs.zstd.jni) { artifact { type = 'aar' } }

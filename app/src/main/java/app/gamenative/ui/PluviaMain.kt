@@ -137,11 +137,15 @@ import app.gamenative.utils.ContainerUtils
 import app.gamenative.localgames.AppImageRuntime
 import app.gamenative.localgames.BuranCloudPaths
 import app.gamenative.localgames.BuranGameLaunch
+import app.gamenative.localgames.BURAN_CONTROLLER_INPUT
+import app.gamenative.localgames.BURAN_PHYSICAL_CONTROLLER
+import app.gamenative.localgames.buranControllerBindings
+import app.gamenative.localgames.buranControllerInput
+import app.gamenative.localgames.buranControllerProfile
 import app.gamenative.localgames.BuranCpuPackages
 import app.gamenative.localgames.BuranGraphicsPackages
 import app.gamenative.localgames.BuranInstalledProton
 import app.gamenative.localgames.BuranSteamClientHost
-import app.gamenative.localgames.BuranSteamDependencies
 import app.gamenative.localgames.BuranSysVShm
 import app.gamenative.localgames.BuranPulseAudio
 import app.gamenative.localgames.BuranSteamAuth
@@ -459,6 +463,8 @@ fun PluviaMain(
                 PrefManager.gamepadQuickMenuButton,
             )
             intent.putExtra("sessionStatus", buranStatusReceiver(
+                appId = appId,
+                gameName = buranSessionTitle,
                 onReady = { controls -> viewModel.onBuranGuestReady(launchId, controls) },
                 onMangoHudStatus = { sessionId, available, enabled ->
                     viewModel.onBuranMangoHudStatus(launchId, sessionId, available, enabled)
@@ -471,6 +477,9 @@ fun PluviaMain(
                 },
                 onFramegenStatus = { sessionId, requested, active, failed ->
                     viewModel.onBuranFramegenStatus(context, launchId, sessionId, requested, active, failed)
+                },
+                onKeyboardRequested = { sessionId ->
+                    viewModel.buranCompanionControls.value?.takeIf { it.sessionId == sessionId }?.keyboardOpen = true
                 },
             ))
             publishBuranDashboard()
@@ -2142,11 +2151,14 @@ fun PluviaMain(
 }
 
 private fun buranStatusReceiver(
+    appId: String,
+    gameName: String,
     onReady: (BuranCompanionControls?) -> Unit,
     onMangoHudStatus: (String, Boolean, Boolean) -> Unit,
     onHudTelemetry: (String, Float, Int?) -> Unit,
     onHudVisibility: (String, Boolean) -> Unit,
-    onFramegenStatus: (String, Boolean, Boolean, Boolean) -> Unit,
+    onFramegenStatus: (String, Int, Int, Boolean) -> Unit,
+    onKeyboardRequested: (String) -> Unit,
 ): ResultReceiver {
     val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
         override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
@@ -2163,9 +2175,12 @@ private fun buranStatusReceiver(
                             data.getString("sessionId"),
                             data.getBoolean("mangoHud", false),
                             data.getFloat("touchSensitivity", 1f),
-                            data.getBoolean("framegenRequested"),
-                            data.getBoolean("framegenActive"),
+                            data.framegenStatusMultiplier("framegenRequested"),
+                            data.framegenStatusMultiplier("framegenActive"),
                             !data.getString("framegenError").isNullOrBlank(),
+                            scalingMode = data.getString("scalingMode", "fit"),
+                            appId = appId,
+                            gameName = gameName,
                         )
                     }
                 }
@@ -2186,8 +2201,14 @@ private fun buranStatusReceiver(
                 onHudVisibility(sessionId, resultData.getBoolean("performanceHud"))
             } else if (resultCode == 6 && resultData != null) {
                 val sessionId = resultData.getString("sessionId") ?: return
-                onFramegenStatus(sessionId, resultData.getBoolean("framegenRequested"),
-                    resultData.getBoolean("framegenActive"), !resultData.getString("framegenError").isNullOrBlank())
+                onFramegenStatus(
+                    sessionId,
+                    resultData.framegenStatusMultiplier("framegenRequested"),
+                    resultData.framegenStatusMultiplier("framegenActive"),
+                    !resultData.getString("framegenError").isNullOrBlank(),
+                )
+            } else if (resultCode == 17) {
+                resultData?.getString("sessionId")?.let(onKeyboardRequested)
             }
         }
     }
@@ -2200,6 +2221,9 @@ private fun buranStatusReceiver(
         parcel.recycle()
     }
 }
+
+private fun Bundle.framegenStatusMultiplier(key: String): Int =
+    getInt("${key}Multiplier").takeIf { it in setOf(1, 2, 4, 6) } ?: if (getBoolean(key)) 2 else 1
 
 private fun preLaunchApp(
     context: Context,
@@ -2621,22 +2645,23 @@ private fun preLaunchApp(
             launchWithBuran != null && BuranGameLaunch.isSelected(context, appId)
         ) {
             try {
-                val buranRuntime = BuranGameLaunch.selection(context, appId)
-                val intent = checkNotNull(BuranGameLaunch.playIntent(context, appId, existing, buranRuntime)) {
+                val intent = checkNotNull(BuranGameLaunch.playIntent(context, appId, existing)) {
                     context.getString(R.string.local_runtime_buran_incompatible)
                 }
                 BuranCpuPackages.attach(context, existing, intent)
                 BuranGraphicsPackages.attach(context, existing, intent)
                 val controlsManager = PluviaApp.inputControlsManager
                     ?: com.winlator.inputcontrols.InputControlsManager(context)
-                val controlsId = existing?.getExtra("profileId", "0")?.toIntOrNull() ?: 0
-                val touchSensitivity = (controlsManager.getProfile(controlsId) ?: controlsManager.getProfile(0))
-                    ?.cursorSpeed?.takeIf { it.isFinite() && it > 0f } ?: 1f
+                val controllerProfile = buranControllerProfile(controlsManager, existing)
+                val touchSensitivity = controllerProfile?.cursorSpeed?.takeIf { it.isFinite() && it > 0f } ?: 1f
                 intent.putExtra("touchSensitivity", touchSensitivity)
+                intent.putExtra(BURAN_CONTROLLER_INPUT, buranControllerInput(existing))
+                buranControllerBindings(controllerProfile)?.let { intent.putExtra(BURAN_PHYSICAL_CONTROLLER, it) }
                 val steamOnlineAllowed = gameSource == GameSource.STEAM && !explicitSteamOffline &&
                     !(existing?.isSteamOfflineMode ?: PrefManager.steamOfflineMode)
                 val requiresSteamClient = gameSource == GameSource.STEAM &&
-                    buranRuntime == BuranGameLaunch.Runtime.STEAM_CLIENT
+                    (intent.getBooleanExtra("usesSteamClient", false) ||
+                        (steamOnlineAllowed && intent.getBooleanExtra("hasSteamApi", false)))
                 val shouldSyncCloud = steamOnlineAllowed && !skipCloudSync &&
                     !ContainerUtils.isLocalSavesOnly(context, appId)
                 if (steamOnlineAllowed && (shouldSyncCloud || requiresSteamClient) &&
@@ -2657,7 +2682,7 @@ private fun preLaunchApp(
                 }
                 val steamOnline = steamOnlineAllowed && SteamService.isLoggedIn && SteamService.isConnected
                 if (requiresSteamClient && !steamOnline) {
-                    showBuranRuntimeError(context.getString(R.string.buran_steam_client_sign_in_required))
+                    showBuranRuntimeError(context.getString(if (steamOnlineAllowed) R.string.buran_steam_client_sign_in_required else R.string.buran_client_offline))
                     return@launch
                 }
                 if (steamOnline && promptForActiveSteamSession(usesBuran = true)) return@launch
@@ -2673,7 +2698,7 @@ private fun preLaunchApp(
                 }
                 val cloudSession = if (resolver != null && steamAccountId != null && steamOnline && shouldSyncCloud
                 ) BuranSteamCloudSession(steamAccountId, resolver) else null
-                if (buranRuntime == BuranGameLaunch.Runtime.INSTALLED_PROTON) {
+                if (!requiresSteamClient && BuranInstalledProton.configuredVersion(existing) != null) {
                     try {
                         BuranInstalledProton.attach(context, appId, existing, intent)
                     } catch (error: Exception) {
@@ -2691,8 +2716,9 @@ private fun preLaunchApp(
                             setLoadingMessage(context.getString(R.string.connecting_to_steam))
                             setLoadingProgress(-1f)
                             host = BuranSteamClientHost.start(context, intent, existing)
+                        } else {
+                            host = BuranInstalledProton.attachCasefoldProjection(context, intent)
                         }
-                        BuranSteamDependencies.attach(intent, existing)
                         BuranSysVShm.start(context, intent)?.let { sharedMemory ->
                             val steamClient = host
                             host = Closeable {

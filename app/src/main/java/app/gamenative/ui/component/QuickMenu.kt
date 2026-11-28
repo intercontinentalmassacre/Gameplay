@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -124,6 +125,7 @@ import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.LsfgVkManager
 import app.gamenative.ui.util.adaptivePanelWidth
 import app.gamenative.utils.MathUtils.normalizedProgress
+import app.gamenative.utils.rememberHasExternalDisplay
 import com.winlator.container.Container
 import com.winlator.renderer.GLRenderer
 import com.winlator.renderer.VulkanRenderer
@@ -332,10 +334,13 @@ fun QuickMenu(
     externalPerformanceHudAvailable: Boolean = false,
     externalMangoHudEnabled: Boolean? = null,
     externalOverlay: Boolean = false,
-    externalFramegenEnabled: Boolean? = null,
+    externalFramegenMultiplier: Int = 1,
+    externalFramegenOptions: List<Int> = emptyList(),
     externalFramegenPending: Boolean = false,
     externalFramegenFailed: Boolean = false,
-    onExternalFramegenToggle: () -> Unit = {},
+    onExternalFramegenMultiplier: (Int) -> Unit = {},
+    externalScalingMode: String? = null,
+    onExternalScalingChanged: (String) -> Unit = {},
 ) {
     val controllerItems = buildList {
         // Steam Controller editors live behind a single root entry (most relevant when a Triton is connected).
@@ -477,11 +482,12 @@ fun QuickMenu(
                             showFpsLimiter = externalFpsLimiterAvailable,
                             fpsLimiterMin = externalFpsLimiterMin,
                             describeExternalFrameRate = true,
-                            framegenEnabled = externalFramegenEnabled,
+                            framegenMultiplier = externalFramegenMultiplier,
+                            framegenOptions = externalFramegenOptions,
                             framegenPending = externalFramegenPending,
                             framegenFailed = externalFramegenFailed,
-                            framegenCanToggle = exitEnabled,
-                            onFramegenToggle = onExternalFramegenToggle,
+                            framegenCanChange = exitEnabled,
+                            onFramegenMultiplier = onExternalFramegenMultiplier,
                         )
                     } else Column(
                         Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
@@ -490,6 +496,27 @@ fun QuickMenu(
                         var confirmRestart by remember { mutableStateOf(false) }
                         var touchpadHaptics by remember { mutableStateOf(PrefManager.touchpadMotionHaptics) }
                         val accentColor = MaterialTheme.colorScheme.primary
+                        if (externalScalingMode != null) {
+                            val scalingModes = listOf(
+                                "center" to R.string.buran_scaler_center,
+                                "fit" to R.string.gamescope_scaler_fit,
+                                "fill" to R.string.gamescope_scaler_fill,
+                                "stretch" to R.string.gamescope_scaler_stretch,
+                            )
+                            val modeIndex = scalingModes.indexOfFirst { it.first == externalScalingMode }.coerceAtLeast(0)
+                            QuickMenuAdjustmentRow(
+                                title = stringResource(R.string.gamescope_scaling_mode),
+                                valueText = stringResource(scalingModes[modeIndex].second),
+                                progress = modeIndex.toFloat() / scalingModes.lastIndex,
+                                onDecrease = {
+                                    scalingModes.getOrNull(modeIndex - 1)?.let { onExternalScalingChanged(it.first) }
+                                },
+                                onIncrease = {
+                                    scalingModes.getOrNull(modeIndex + 1)?.let { onExternalScalingChanged(it.first) }
+                                },
+                                accentColor = accentColor,
+                            )
+                        }
                         QuickMenuToggleRow(
                             title = stringResource(R.string.settings_touchpad_scroll_haptics),
                             subtitle = stringResource(R.string.settings_touchpad_scroll_haptics_summary),
@@ -576,6 +603,7 @@ fun QuickMenu(
                             )
                         }
                         if (showUnavailable) {
+                            val hasExternalDisplay = rememberHasExternalDisplay()
                             Text(
                                 text = stringResource(R.string.second_screen_buran_unavailable_details),
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -589,6 +617,9 @@ fun QuickMenu(
                                 R.string.touchscreen_mode.takeUnless { QuickMenuAction.TOUCHSCREEN_MODE in availableControllerActions },
                                 R.string.second_screen_output_fps.takeUnless { QuickMenuAction.PERFORMANCE_HUD in availableControllerActions },
                                 R.string.performance_hud_fps_limiter.takeUnless { externalFpsLimiterAvailable },
+                                R.string.gamescope_scaling_mode.takeUnless { externalScalingMode != null },
+                                R.string.controller_layouts.takeUnless { QuickMenuAction.CONTROLLER_LAYOUTS in availableControllerActions },
+                                R.string.external_display_swap.takeIf { hasExternalDisplay },
                                 R.string.second_screen_restart_game.takeUnless { QuickMenuAction.CONTAINER_RESTART in availableControllerActions },
                             )
                             if (unavailableActions.isNotEmpty()) {
@@ -1215,11 +1246,12 @@ private fun PerformanceHudQuickMenuTab(
     showFpsLimiter: Boolean = true,
     fpsLimiterMin: Int = 5,
     describeExternalFrameRate: Boolean = false,
-    framegenEnabled: Boolean? = null,
+    framegenMultiplier: Int = 1,
+    framegenOptions: List<Int> = emptyList(),
     framegenPending: Boolean = false,
     framegenFailed: Boolean = false,
-    framegenCanToggle: Boolean = false,
-    onFramegenToggle: () -> Unit = {},
+    framegenCanChange: Boolean = false,
+    onFramegenMultiplier: (Int) -> Unit = {},
 ) {
     val accentColor = PluviaTheme.colors.accentPurple
 
@@ -1273,19 +1305,32 @@ private fun PerformanceHudQuickMenuTab(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        if (framegenEnabled != null) {
-            QuickMenuToggleRow(
-                title = stringResource(R.string.buran_framegen_2x),
-                subtitle = when {
-                    framegenFailed -> stringResource(R.string.buran_framegen_unavailable)
-                    framegenPending -> stringResource(R.string.buran_framegen_pending)
-                    else -> null
-                },
-                enabled = framegenEnabled,
-                canToggle = framegenCanToggle && !framegenPending && !framegenFailed,
-                onToggle = onFramegenToggle,
-                accentColor = accentColor,
-            )
+        if (framegenOptions.isNotEmpty()) {
+            QuickMenuSectionHeader(title = stringResource(R.string.buran_framegen))
+            FlowRow(
+                modifier = Modifier.padding(horizontal = 8.dp).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                framegenOptions.forEach { multiplier ->
+                    QuickMenuChoiceChip(
+                        text = if (multiplier == 1) stringResource(R.string.buran_framegen_off) else "${multiplier}×",
+                        selected = multiplier == framegenMultiplier,
+                        accentColor = accentColor,
+                        enabled = framegenCanChange && !framegenPending && !framegenFailed,
+                        onClick = { onFramegenMultiplier(multiplier) },
+                    )
+                }
+            }
+            if (framegenPending || framegenFailed) {
+                Text(
+                    text = stringResource(
+                        if (framegenFailed) R.string.buran_framegen_unavailable else R.string.buran_framegen_pending,
+                    ),
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
 
         // ── Performance HUD ──────────────────────────────────────────────
@@ -2141,6 +2186,7 @@ private fun QuickMenuChoiceChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
+    enabled: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -2181,11 +2227,12 @@ private fun QuickMenuChoiceChip(
             )
             .selectable(
                 selected = selected,
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
-            .focusable(interactionSource = interactionSource)
+            .focusable(enabled = enabled, interactionSource = interactionSource)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {

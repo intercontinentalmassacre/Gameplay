@@ -44,6 +44,7 @@ fun ControllerBindingDialog(
     buttonName: String,
     currentBinding: Binding?,
     embedded: Boolean = false,
+    supportsRadialMenu: Boolean = true,
     onDismiss: () -> Unit,
     onBindingSelected: (Binding?) -> Unit
 ) {
@@ -383,6 +384,9 @@ fun ControllerBindingDialog(
                                 BindingOption(
                                     binding = binding,
                                     isSelected = binding == currentBinding,
+                                    unavailableReason = if (!supportsRadialMenu && binding == Binding.OPEN_RADIAL_MENU) {
+                                        stringResource(app.gamenative.R.string.buran_radial_binding_unavailable)
+                                    } else null,
                                     onClick = {
                                         Log.d("ControllerBindingDialog", "Binding selected for $buttonName: ${binding.name}")
                                         onBindingSelected(binding)
@@ -400,6 +404,7 @@ fun ControllerBindingDialog(
 fun BindingOption(
     binding: Binding,
     isSelected: Boolean,
+    unavailableReason: String? = null,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -409,8 +414,13 @@ fun BindingOption(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .focusRing(interactionSource, shape)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = unavailableReason == null,
+                onClick = onClick,
+            )
+            .focusable(enabled = unavailableReason == null, interactionSource = interactionSource),
         color = if (isSelected)
             MaterialTheme.colorScheme.primaryContainer
         else
@@ -425,7 +435,7 @@ fun BindingOption(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = binding.toString(),
+                text = if (unavailableReason == null) binding.toString() else "${binding}\n$unavailableReason",
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (isSelected)

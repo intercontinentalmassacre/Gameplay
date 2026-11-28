@@ -1210,13 +1210,7 @@ private fun AppScreenBelowHeroContent(
         if (selectedRuntime != BuranGameLaunch.Runtime.WINLATOR) {
             RuntimeSummaryValue(
                 label = stringResource(R.string.local_runtime_title),
-                value = when (selectedRuntime) {
-                    BuranGameLaunch.Runtime.STEAM_CLIENT -> stringResource(R.string.steam_runtime_buran_client)
-                    BuranGameLaunch.Runtime.INSTALLED_PROTON -> runtimeConfig?.wineVersion?.let {
-                        stringResource(R.string.local_runtime_buran_proton_version, it)
-                    } ?: stringResource(R.string.local_runtime_buran_proton)
-                    else -> stringResource(R.string.local_runtime_buran)
-                },
+                value = stringResource(R.string.local_runtime_buran),
                 modifier = Modifier.padding(top = 16.dp),
             )
         } else if (runtimeConfig != null && usesWindowsRuntime(

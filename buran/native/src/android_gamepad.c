@@ -7,6 +7,20 @@
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <time.h>
+
+JNIEXPORT jint JNICALL
+Java_org_buran_runtime_BuranPadRumble_awaitSequence(JNIEnv *env, jobject receiver, jobject mapping, jint previous) {
+    (void)receiver;
+    uint8_t *bytes = (*env)->GetDirectBufferAddress(env, mapping);
+    if (!bytes || (*env)->GetDirectBufferCapacity(env, mapping) != 64) return previous;
+    _Atomic uint32_t *sequence = (_Atomic uint32_t *)(bytes + 36);
+    if (atomic_load_explicit(sequence, memory_order_acquire) == (uint32_t)previous) {
+        const struct timespec timeout = { .tv_nsec = 500000000 };
+        syscall(SYS_futex, sequence, FUTEX_WAIT, (uint32_t)previous, &timeout, NULL, 0);
+    }
+    return atomic_load_explicit(sequence, memory_order_acquire);
+}
 
 /* Keep the WinHandler layout in sync with android/gamescope/runtime-gamepad.c. */
 JNIEXPORT void JNICALL

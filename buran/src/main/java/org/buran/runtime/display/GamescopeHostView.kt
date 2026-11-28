@@ -30,10 +30,12 @@ internal class GamescopeHostView(
     private val outputWidth: Int = 960,
     private val outputHeight: Int = 540,
     private val driverOverride: () -> TurnipDrivers.Driver? = { null },
-    framegen2x: Boolean = false,
+    framegenMultiplier: Int = 1,
     private val onFramegenStatus: (FramegenStatus) -> Unit = {},
 ) : SurfaceView(context), SurfaceHolder.Callback, AutoCloseable {
-    data class FramegenStatus(val requested: Boolean, val active: Boolean = false, val error: String? = null)
+    data class FramegenStatus(val multiplier: Int, val active: Boolean = false, val error: String? = null) {
+        val requested get() = multiplier > 1
+    }
 
     val runtimeDirectory = Files.createTempDirectory(context.buranFilesDir.toPath(), "gs-").toFile()
     val displayName = "wayland-0"
@@ -53,12 +55,14 @@ internal class GamescopeHostView(
     fun sampleGeneratedFps(now: Long): Int? = framegen?.sampleGeneratedFps(now)
     private var drainingFramegen = false
     val framegenAvailable = FramegenOutput.isAvailable(context)
-    var framegenStatus = FramegenStatus(requested = framegen2x && framegenAvailable)
+    val supportsFramegenMultipliers = framegenAvailable && FramegenOutput.supportsMultipliers()
+    var framegenStatus = FramegenStatus(normalizeMultiplier(framegenMultiplier))
         private set
     var mouse: StandaloneMouse? = null
     private val pressedKeys = mutableSetOf<Int>()
     private var inputEnabled = true
-    private var mouseDisabled = false
+    private var mouseInputDisabled = false
+    val mouseDisabled get() = mouseInputDisabled
     private var pointerId = -1
     private var pointerX = 0f
     private var pointerY = 0f
@@ -107,7 +111,7 @@ internal class GamescopeHostView(
             if (surfaceWidth <= 0 || surfaceHeight <= 0) return
             try {
                 framegen = FramegenOutput(
-                    context.applicationContext, screen, outputWidth, outputHeight,
+                    context.applicationContext, screen, outputWidth, outputHeight, framegenStatus.multiplier,
                     ::framegenActive, ::framegenError,
                 )
             } catch (error: Exception) {
@@ -185,13 +189,18 @@ internal class GamescopeHostView(
         updateFramegenStatus(framegenStatus.copy(active = false, error = error.localizedMessage ?: error.javaClass.simpleName))
     }
 
-    fun setFramegenEnabled(enabled: Boolean) {
-        if (closed || !framegenAvailable ||
-            (framegenStatus.requested == enabled && framegenStatus.error == null)
-        ) return
-        updateFramegenStatus(FramegenStatus(requested = enabled, active = framegenStatus.active))
-        if (!enabled) retireFramegen()
-        else connectSurface()
+    private fun normalizeMultiplier(value: Int) = when {
+        !framegenAvailable || value !in listOf(2, 4, 6) -> 1
+        value == 2 || supportsFramegenMultipliers -> value
+        else -> 2
+    }
+
+    fun setFramegenMultiplier(value: Int) {
+        val multiplier = normalizeMultiplier(value)
+        if (closed || (framegenStatus.multiplier == multiplier && framegenStatus.error == null)) return
+        updateFramegenStatus(FramegenStatus(multiplier))
+        if (framegen != null) retireFramegen()
+        else if (multiplier > 1) connectSurface()
     }
 
     private fun framegenRequested() = framegenStatus.requested && framegenStatus.error == null
@@ -412,7 +421,7 @@ internal class GamescopeHostView(
 
     fun setMouseDisabled(disabled: Boolean) {
         if (mouseDisabled == disabled) return
-        mouseDisabled = disabled
+        mouseInputDisabled = disabled
         releasePointer()
         mouse?.foreground(inputEnabled && !disabled)
     }

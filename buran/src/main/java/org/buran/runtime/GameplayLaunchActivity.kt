@@ -31,6 +31,7 @@ internal const val GAMEPLAY_QUICK_MENU = "org.buran.runtime.GAMEPLAY_QUICK_MENU"
 internal const val GAMEPLAY_QUICK_MENU_BUTTON = "org.buran.runtime.GAMEPLAY_QUICK_MENU_BUTTON"
 internal const val GAMEPLAY_RESTART_GAME = "restartGame"
 internal const val GAMEPLAY_STEAM_APP_ID = "steamAppId"
+internal const val GAMEPLAY_STEAM_INSTALL_SCRIPTS = "buranSteamInstallScripts"
 
 /** Launches a local installation and returns the Gamescope session result to Gameplay. */
 class GameplayLaunchActivity : Activity() {
@@ -208,24 +209,36 @@ class GameplayLaunchActivity : Activity() {
                 try {
                     if (bionicSteam != null) gameIntent.putExtra(BionicSteamRuntime.EXTRA, bionicSteam)
                     if (cpuBundle != null) gameIntent.putExtra(BuranCpuSelection.EXTRA, cpuBundle)
+                    if (isBuranEmbedded) intent.getBundleExtra(BuranControllerInput.EXTRA)?.let {
+                        gameIntent.putExtra(BuranControllerInput.EXTRA, it)
+                    }
+                    if (isBuranEmbedded && request.steamAppId != null) {
+                        intent.getStringArrayListExtra(GAMEPLAY_STEAM_INSTALL_SCRIPTS)?.let {
+                            gameIntent.putStringArrayListExtra(GAMEPLAY_STEAM_INSTALL_SCRIPTS, it)
+                        }
+                    }
                     if (isBuranEmbedded) intent.getBundleExtra("buranGraphics")?.let {
                         gameIntent.putExtra("buranGraphics", it)
-                    }
-                    if (isBuranEmbedded) intent.getBundleExtra(SteamInstallDependencies.EXTRA)?.let {
-                        gameIntent.putExtra(SteamInstallDependencies.EXTRA, it)
                     }
                     @Suppress("DEPRECATION")
                     val sessionStatus = intent.getParcelableExtra<ResultReceiver>(GAMEPLAY_SESSION_STATUS)
                     if (sessionStatus != null) gameIntent.putExtra(GAMEPLAY_SESSION_STATUS, sessionStatus)
+                    gameIntent.putExtra("title", intent.getStringExtra("title"))
                     gameIntent.putExtra(GAMEPLAY_DUAL_SCREEN, intent.getBooleanExtra(GAMEPLAY_DUAL_SCREEN, false))
                     gameIntent.putExtra("touchSensitivity", intent.getFloatExtra("touchSensitivity", 1f))
                     gameIntent.putExtra("buranFramegen2x", isBuranEmbedded && intent.getBooleanExtra("buranFramegen2x", false))
+                    if (isBuranEmbedded && intent.hasExtra("framegenMultiplier")) {
+                        gameIntent.putExtra("framegenMultiplier", intent.getIntExtra("framegenMultiplier", 1))
+                    }
                     @Suppress("DEPRECATION")
                     val menu = intent.getParcelableExtra<PendingIntent>(GAMEPLAY_QUICK_MENU)
                     if (menu != null && menu.creatorPackage == callingPackage && (Build.VERSION.SDK_INT < 31 || menu.isActivity)) {
                         gameIntent.putExtra(GAMEPLAY_QUICK_MENU, menu)
                     }
                     gameIntent.putExtra(GAMEPLAY_QUICK_MENU_BUTTON, intent.getIntExtra(GAMEPLAY_QUICK_MENU_BUTTON, 0))
+                    intent.getBundleExtra(GAMEPLAY_PHYSICAL_CONTROLLER)?.let {
+                        gameIntent.putExtra(GAMEPLAY_PHYSICAL_CONTROLLER, it)
+                    }
                     @Suppress("DEPRECATION")
                     startActivityForResult(gameIntent, GAME_REQUEST)
                     launched = true
@@ -244,6 +257,7 @@ class GameplayLaunchActivity : Activity() {
         if (requestCode == GAME_REQUEST) {
             if (resultCode == RESULT_OK && data?.getBooleanExtra(GAMEPLAY_RESTART_GAME, false) == true) {
                 if (data.hasExtra("buranFramegen2x")) {
+                    if (data.hasExtra("framegenMultiplier")) intent.putExtra("framegenMultiplier", data.getIntExtra("framegenMultiplier", 1))
                     intent.putExtra("buranFramegen2x", data.getBooleanExtra("buranFramegen2x", false))
                 }
                 launched = false

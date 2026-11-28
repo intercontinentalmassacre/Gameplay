@@ -323,7 +323,7 @@
     <string name="second_screen_restart_game">Restart game</string>
     <string name="second_screen_restart_confirm">Restart this game? Unsaved progress will be lost.</string>
     <string name="second_screen_buran_unavailable">Unavailable in Buran</string>
-    <string name="second_screen_buran_unavailable_details">Rendering effects and LSFG, control layout editing and mapping, the radial and system menus, Steam achievements and invites, and task manager and container settings.</string>
+    <string name="second_screen_buran_unavailable_details">On-screen controller and editor, Winlator’s DirectInput mapper and controller backend switch, the radial and system menus, rendering effects and LSFG, Steam achievements and invites, and task manager and container settings.</string>
     <string name="second_screen_buran_missing_capabilities">This runtime also lacks %1$s.</string>
     <string name="second_screen_open_menu">Open menu</string>
     <string name="second_screen_tab_game">Game</string>
@@ -2097,12 +2097,15 @@
     <string name="option_edit_container">Edit container</string>
     <string name="local_runtime_title">Game runtime</string>
     <string name="buran_wine_desktop">Wine desktop</string>
-    <string name="buran_framegen_2x">Frame generation 2×</string>
+    <string name="buran_framegen">Frame generation</string>
+    <string name="buran_framegen_off">Off</string>
     <string name="buran_framegen_unavailable">Unavailable in this session</string>
     <string name="buran_framegen_pending">Applying…</string>
     <string name="buran_pulseaudio_unavailable">Buran could not start PulseAudio.</string>
-    <string name="local_runtime_default">Winlator (default)</string>
-    <string name="local_runtime_buran">Buran (bundled runtime)</string>
+    <string name="buran_dxvk_unavailable">The selected DXVK %1$s is unavailable. Install this version in Downloads.</string>
+    <string name="buran_client_offline">Disable Steam offline mode for this game to launch it with the Steam client.</string>
+    <string name="local_runtime_default">Winlator</string>
+    <string name="local_runtime_buran">Buran</string>
     <string name="local_runtime_buran_proton">Buran with installed Proton</string>
     <string name="local_runtime_buran_proton_version">Buran with %1$s</string>
     <string name="local_runtime_buran_proton_description">Use the installed Android ARM64EC Proton selected in Edit container. The Buran Wine prefix is kept separately.</string>
@@ -2717,6 +2720,7 @@
     <string name="radial_menu_preset_common">Common</string>
     <string name="radial_menu_preset_weapons">Weapons</string>
     <string name="gesture_action_open_radial_menu">Open radial menu</string>
+    <string name="buran_radial_binding_unavailable">Unavailable in Buran</string>
     <string name="radial_menu_inventory">Inventory</string>
     <string name="radial_menu_map">Map</string>
     <string name="radial_menu_journal">Journal</string>
@@ -2822,6 +2826,7 @@
     <string name="gamescope_experimental_gl_description">Use experimental OpenGL presentation and frame-generation pacing for this game.</string>
     <string name="gamescope_tab_title">Gamescope</string>
     <string name="gamescope_scaling_mode">Scaling Mode</string>
+    <string name="buran_scaler_center">Actual Size</string>
     <string name="gamescope_scaler_auto">Auto</string>
     <string name="gamescope_scaler_integer">Integer</string>
     <string name="gamescope_scaler_fit">Fit</string>

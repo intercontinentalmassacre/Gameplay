@@ -72,7 +72,7 @@ internal class BionicSteamRuntime private constructor(
             "TMPDIR" to tmp,
         ) + (if (appId == null) emptyMap() else mapOf("SteamAppId" to "$appId", "SteamGameId" to "$appId")) +
             (if (steamLibs == null) TurnipDrivers.bionicEnvironment(context, graphics, systemFallback = true) else emptyMap()) +
-            gamepadEnvironment(context, display)
+            gamepadEnvironment(context, display) + display.filterKeys { it.startsWith("SDL_") }
         sessionEnv = session
         val system = prefix.resolve("drive_c/windows/system32")
         Files.createDirectories(system.toPath())
@@ -161,6 +161,10 @@ internal class BionicSteamRuntime private constructor(
             val overrides = session["WINEDLLOVERRIDES"] ?: "winemenubuilder.exe=d"
             val dxvkFiles = dxvk?.files(request.game.bits).orEmpty()
             val dxvkOverrides = DxvkComponents.overrides(dxvkFiles.keys)
+            val shaderLibraries = dependencies?.legacyShaderLibraries(prefix, request.game.bits).orEmpty()
+            val gameOverrides = listOfNotNull(overrides, dxvkOverrides,
+                shaderLibraries.takeIf { it.isNotEmpty() }?.joinToString(",", postfix = "=n,b")
+            ).filter(String::isNotBlank).joinToString(";")
             val dri3Trace = if (dri3Bridge != null &&
                 context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
                 context.buranFilesDir.resolve("dri3-bridge-trace").isFile
@@ -175,7 +179,7 @@ internal class BionicSteamRuntime private constructor(
                     context.buranFilesDir, request.game.id, graphics?.getString("dxvkVersion").orEmpty(), request.game.bits,
                 )
             }
-            val gameEnv = session + ("WINEDLLOVERRIDES" to "$overrides;$dxvkOverrides") + dri3Trace +
+            val gameEnv = session + ("WINEDLLOVERRIDES" to gameOverrides) + dri3Trace +
                 driverEnvironment + fexEnvironment + dxvkEnvironment +
                 BionicShaderCaches.environment(context, request.game, image, driverEnvironment) +
                 if (wineWxLibrary != null) mapOf("WINEMU_HOST_PKG" to context.packageName) else emptyMap()
@@ -304,6 +308,7 @@ internal class BionicSteamRuntime private constructor(
                 "SteamClientLaunch" to "1",
                 "SteamEnv" to "1",
                 "_STEAM_SETENV_MANAGER" to "1",
+                "ENABLE_VK_LAYER_VALVE_steam_overlay_1" to "0",
                 "Steam3Master" to "127.0.0.1:57343",
                 "SteamClientService" to "127.0.0.1:57344",
             ))
