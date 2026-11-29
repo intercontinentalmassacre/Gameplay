@@ -35,7 +35,9 @@ class BnlGamescopeSessionAndroidTest {
             .invoke(installer.getField("INSTANCE").get(null), context) as File
         val native = File(context.applicationInfo.nativeLibraryDir)
         val loader = native.resolve("libbnl_ld.so")
-        val gamescope = root.resolve("usr/local/bin/gamescope")
+        // A debugging build with BNL logging wins over the packaged one.
+        val custom = native.resolve("libgamescope-bnl.so")
+        val gamescope = if (custom.isFile) custom else root.resolve("usr/local/bin/gamescope")
         check(loader.isFile && gamescope.isFile)
 
         val session = Files.createTempDirectory(context.cacheDir.toPath(), "bnl-gamescope-").toFile()

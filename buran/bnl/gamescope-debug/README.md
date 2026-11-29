@@ -1,0 +1,81 @@
+# Instrumented Gamescope build
+
+The packaged Gamescope ships without wlroots debug logging, which made the X11
+hand-off impossible to trace from outside. This directory keeps the recipe that
+produces a logging build, so the remaining work on the native graphics path does
+not have to rediscover it.
+
+## What it produces
+
+`gamescope` 3.16.29 built from source with three extra `fprintf` traces:
+
+- `wlroots/xwayland/server.c`: `BNL-WLR: exec_xwayland`, `BNL-WLR: socket_connected`
+- `gamescope/src/wlserver.cpp`: `BNL-GS: ready callback` around `XOpenDisplay`
+
+`fs/patch-sources.py` applies them (idempotent, anchored replacements).
+
+## Build environment
+
+Cross-compiling against the packaged runtime rootfs is not possible (no headers
+for Wayland, xkbcommon, pixman and friends), so the build uses a Debian `sid`
+aarch64 rootfs and compiles inside it under `qemu-user`:
+
+```sh
+sudo apt-get install -y qemu-user debootstrap meson ninja-build pkg-config
+sudo debootstrap --arch=arm64 --foreign sid /opt/arm64s http://deb.debian.org/debian
+sudo chroot /opt/arm64s /debootstrap/debootstrap --second-stage
+```
+
+Dependencies inside the rootfs (sid):
+
+```sh
+apt-get install -y build-essential meson ninja-build pkg-config git ca-certificates \
+    glslang-tools libwayland-dev wayland-protocols libxkbcommon-dev libdrm-dev \
+    libdisplay-info-dev libliftoff-dev libpixman-1-dev libgbm-dev libegl-dev \
+    libgl-dev libvulkan-dev libepoxy-dev libglm-dev libstb-dev libpipewire-0.3-dev \
+    libdecor-0-dev libinput-dev libseat-dev libei-dev libx11-dev libx11-xcb-dev \
+    libxcb1-dev libxcb-composite0-dev libxcb-damage0-dev libxcb-res0-dev \
+    libxcb-randr0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-sync-dev \
+    libxcb-util-dev libxcb-ewmh-dev libxcb-icccm4-dev libxcb-render-util0-dev \
+    libxext-dev libxrender-dev libxres-dev libxcvt-dev libxmu-dev libxtst-dev \
+    libxfixes-dev libxi-dev libxdamage-dev libxcomposite-dev libxrandr-dev \
+    libxcursor-dev libxkbfile-dev libcap-dev libsdl2-dev libavif-dev \
+    libluajit-5.1-dev libudev-dev hwdata libwayland-bin xwayland liblcms2-dev
+```
+
+Sources: the Gamescope 3.16.29 tarball plus submodules that GitHub archives omit:
+
+- `subprojects/wlroots` at `d783533489e1f75d6886c2ab5c5960090ef268f8`
+  (wlroots 0.20.2; needs Wayland >= 1.24, hence sid rather than bookworm/trixie)
+- `subprojects/vkroots` from `Joshua-Ashton/vkroots`
+- `subprojects/libliftoff` at `v0.5.0` (gamescope pins `< 0.6.0`)
+- `src/reshade` at `696b14cd6006ae9ca174e6164450619ace043283` (the tag's gitlink)
+- `thirdparty/SPIRV-Headers` from `KhronosGroup/SPIRV-Headers`
+
+Configuration:
+
+```sh
+meson setup build --buildtype=debugoptimized -Dwerror=false \
+    -Denable_openvr_support=false -Denable_tests=false \
+    -Denable_gamescope_wsi_layer=false
+# src/reshade_effect_manager.cpp needs #include <climits> with GCC 15
+ninja -C build -j4
+```
+
+The resulting binary runs on the device against the packaged runtime rootfs when
+started through the BNL loader. `BnlGamescopeSessionAndroidTest` picks it up when
+`jniLibs/arm64-v8a/libgamescope-bnl.so` is present.
+
+## What the logs showed
+
+```
+BNL-WLR: exec_xwayland display=:0
+xwayland glamor: failed to setup GBM backend, falling back to sw accel
+Xwayland startup failed, not setting up xwm
+```
+
+With the logging build the failing branch is `wlroots`' `xserver_handle_ready`:
+the displayfd pipe reports `HANGUP` without a readable line, so Xwayland exits
+before writing the display number. The next probe is to log the child's exit
+status and the `-listenfd` descriptor kinds from the launcher, then extend the
+same patch to `server_start` and the displayfd read.
