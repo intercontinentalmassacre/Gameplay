@@ -1,0 +1,153 @@
+package app.gamenative.bnl
+
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.os.SystemClock
+import android.view.Surface
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.gamenative.BuildConfig
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Experimental: start Gamescope on the packaged glibc loader with no PRoot.
+ * Prints the startup log so a failing run still identifies the next blocker.
+ */
+@RunWith(AndroidJUnit4::class)
+class BnlGamescopeSessionAndroidTest {
+    @Test
+    fun startsPackagedGamescopeOnAPrivateDroidDeckSocket() {
+        assumeTrue("Embedded Buran requires a modern build", BuildConfig.MODERN_ANDROID)
+        assumeTrue(
+            "Native Gamescope session is opt-in until the DRM device alias is solved",
+            InstrumentationRegistry.getArguments().getString("bnlGamescopeSession") == "true",
+        )
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val installer = Class.forName("org.buran.runtime.display.GamescopeGuestInstall")
+        val root = installer.getMethod("rootfs", Context::class.java)
+            .invoke(installer.getField("INSTANCE").get(null), context) as File
+        val native = File(context.applicationInfo.nativeLibraryDir)
+        val loader = native.resolve("libbnl_ld.so")
+        val gamescope = root.resolve("usr/local/bin/gamescope")
+        check(loader.isFile && gamescope.isFile)
+
+        val session = Files.createTempDirectory(context.cacheDir.toPath(), "bnl-gamescope-").toFile()
+        android.system.Os.chmod(session.path, 448)
+        try {
+            stageXwayland(session, loader, root)
+            val icd = session.resolve("freedreno_icd.json")
+            icd.writeText(
+                "{\"ICD\":{\"api_version\":\"1.4.0\",\"library_path\":\"" +
+                    root.resolve("usr/lib/libvulkan_freedreno.so").path +
+                    "\"},\"file_format_version\":\"1.0.0\"}"
+            )
+
+            val compositor = Class.forName("com.droiddeck.launcher.wayland.WaylandCompositor")
+            val texture = SurfaceTexture(false)
+            val surface = Surface(texture)
+            try {
+                texture.setDefaultBufferSize(640, 480)
+                instrumentation.runOnMainSync {
+                    compositor.getMethod("nativeSetOutputSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                        .invoke(null, 640, 480)
+                    compositor.getMethod("nativeStartWithSurface", Surface::class.java, String::class.java,
+                        String::class.java, String::class.java, String::class.java, Boolean::class.javaPrimitiveType)
+                        .invoke(null, surface, session.path, root.path + "/",
+                            "libvulkan_freedreno.so", native.path, false)
+                }
+                val wayland = session.resolve("wayland-0")
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!wayland.exists() && System.nanoTime() < deadline) Thread.sleep(25)
+                assertTrue("DroidDeck did not create its private Wayland socket", wayland.exists())
+
+                val log = session.resolve("gamescope.log")
+                val command = listOf(loader.path, "--library-path", "${session.path}:${root.path}/usr/lib",
+                    "--inhibit-cache", gamescope.path, "--backend", "wayland", "--expose-wayland",
+                    "-f", "-W", "1280", "-H", "720", "-w", "640", "-h", "480", "--",
+                    "/system/bin/sh", "-c", "sleep 8")
+                val child = ProcessBuilder(command).directory(session).apply {
+                    environment().clear()
+                    environment()["HOME"] = session.path
+                    environment()["PATH"] = "/system/bin:/usr/bin"
+                    environment()["TMPDIR"] = session.path
+                    environment()["XDG_RUNTIME_DIR"] = session.path
+                    environment()["WAYLAND_DISPLAY"] = "wayland-0"
+                    environment()["WLR_XWAYLAND"] = session.resolve("xwayland").path
+                    environment()["VK_ICD_FILENAMES"] = icd.path
+                    environment()["WLR_RENDERER"] = "pixman"
+                    environment()["WLR_RENDER_DRM_DEVICE"] = "/dev/dri/renderD128"
+                    environment()["LANG"] = "C"
+                    redirectErrorStream(true)
+                    redirectOutput(log)
+                }.start()
+                try {
+                    SystemClock.sleep(6_000)
+                    val output = log.readText()
+                    println("BNL gamescope session argv=$command\n$output")
+                    assertTrue("Gamescope exited: ${child.exitValue()}\n$output", child.isAlive)
+                    assertTrue(output, output.contains("Xwayland", ignoreCase = true) ||
+                        output.contains("Xserver is ready", ignoreCase = true) ||
+                        output.contains("wlserver", ignoreCase = true))
+                } finally {
+                    child.destroy()
+                    if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
+                }
+            } finally {
+                instrumentation.runOnMainSync {
+                    compositor.getMethod("nativeSetSurface", Surface::class.java).invoke(null, null)
+                }
+                surface.release()
+                texture.release()
+            }
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    private fun stageXwayland(session: File, loader: File, root: File) {
+        val source = root.resolve("usr/bin/Xwayland").readBytes()
+        val data = indexOf(source, "/usr/share/X11/xkb".toByteArray())
+        check(data > 0) { "Xwayland does not expose the XKB data string" }
+        val bin = indexOfBackwards(source, "/usr/bin".toByteArray(), data, 256)
+        check(bin >= 0) { "Xwayland does not expose XKB_BINDIR" }
+        "./bnlbin".toByteArray().copyInto(source, bin)
+        session.resolve("Xwayland").writeBytes(source)
+        android.system.Os.chmod(session.resolve("Xwayland").path, 448)
+        val binDir = session.resolve("bnlbin").apply { mkdirs() }
+        session.resolve("bnlbin").setExecutable(true)
+        binDir.resolve("xkbcomp").writeText(
+            "#!/system/bin/sh\nexec \"${loader.path}\" --library-path " +
+                "\"${session.path}:${root.path}/usr/lib\" \"${root.path}/usr/bin/xkbcomp\" \"\$@\"\n"
+        )
+        android.system.Os.chmod(binDir.resolve("xkbcomp").path, 448)
+        session.resolve("xwayland").writeText(
+            "#!/system/bin/sh\nexec \"${loader.path}\" --library-path " +
+                "\"${session.path}:${root.path}/usr/lib\" \"${session.path}/Xwayland\" \"\$@\"\n"
+        )
+        android.system.Os.chmod(session.resolve("xwayland").path, 448)
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        for (index in 0..haystack.size - needle.size) {
+            if (haystack.copyOfRange(index, index + needle.size).contentEquals(needle)) return index
+        }
+        return -1
+    }
+
+    private fun indexOfBackwards(haystack: ByteArray, needle: ByteArray, from: Int, limit: Int): Int {
+        var index = minOf(from, haystack.size - needle.size)
+        val floor = maxOf(0, from - limit)
+        while (index >= floor) {
+            if (haystack.copyOfRange(index, index + needle.size).contentEquals(needle)) return index
+            index--
+        }
+        return -1
+    }
+}

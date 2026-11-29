@@ -382,16 +382,37 @@ The PRoot graphics path is still the production one; Gamescope itself is the nex
 component to move.
 ### Gamescope migration
 
-Gamescope/Xwayland is the next candidate, but this probe does not close its
-dependencies. Before moving it, verify:
+Status on AYN Thor (2026-11-29): the packaged Gamescope 3.16.29+ loads through the
+glibc loader with no PRoot. `BnlGamescopeAndroidTest` checks `--version` and `--help`;
+help lists the `drm`, `sdl`, `openvr`, `headless` and `wayland` backends, and every
+`DT_NEEDED` library resolves from the rootfs `usr/lib`.
 
-- KGSL/DRM device and sysfs aliases and their access checks;
-- Vulkan ICD discovery and the transitive library set;
-- X11/Wayland sockets and shared memory (`/dev/shm`, `wl_shm`, DRI3 buffers);
-- Xwayland, `xkbcomp`, `gamescopereaper` and other helper `exec` paths;
-- fonts, XKB data and `XDG_RUNTIME_DIR`;
-- readiness and teardown of the graphical session.
+A full session is still blocked. `BnlGamescopeSessionAndroidTest` (opt-in with
+`-e bnlGamescopeSession true`) starts DroidDeck on a private socket, rewrites the
+Xwayland `XKB_BINDIR` string the same way as the diagnostic above, points
+`WLR_XWAYLAND` at a loader wrapper and supplies a copied `freedreno_icd.json` whose
+`library_path` is absolute. Gamescope reaches Vulkan init, selects
+`Turnip Adreno (TM) 740`, reports DRM format modifiers, and then fails:
 
-If the packaged glibc path fails on the target for a confirmed platform reason,
-compare a Bionic build of the specific component against a small maintained
-shim. Do not hide the failure behind PRoot.
+```text
+[gamescope] [Error] vulkan: drmGetDeviceFromDevId() failed
+Failed to create backend.
+```
+
+The PRoot path hides this by fabricating a device node: `GamescopeRuntime.kgslBinds`
+creates `/dev/dri/renderD<minor>` for `/dev/kgsl-3d0` (475:0 on Thor) plus a matching
+`/sys/dev/char` entry. Natively the device only exposes `/dev/dri/renderD128` (226:128),
+so libdrm cannot map the Vulkan device id to a node and Gamescope refuses the backend.
+
+Candidate next steps, in order of cost:
+
+1. A glibc preload inside Gamescope that answers `drmGetDeviceFromDevId()` (or
+   `drmGetDevices2()`) with the KGSL device, mirroring the PRoot alias. Verify which
+   symbol Gamescope actually calls before writing it: the earlier `popen()` shim failed
+   because xorg reaches the shell through `System()`, not `popen()`.
+2. A Turnip/KGSL build whose `VK_EXT_physical_device_drm` properties name an existing
+   node (226:128), so libdrm resolves without a shim.
+3. Mount-namespace or kernel support for the alias, which the no-root constraint rules
+   out for now.
+
+Until one of these lands, the PRoot graphics path stays the production one.
