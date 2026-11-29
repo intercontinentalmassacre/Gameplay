@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +10,28 @@ use std::time::{Duration, Instant};
 use buran::bnl::{self, Mode, Options};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn xwayland_requires_private_socket_directory_and_cleans_failed_exec() {
+    let fixture = Fixture::new();
+    let session = fixture.session();
+    let missing = fixture.root.join("missing-loader");
+    fs::set_permissions(&session, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        bnl::xwayland(&session, &missing, &fixture.root)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    fs::set_permissions(&session, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        bnl::xwayland(&session, &missing, &fixture.root)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(!session.join("x11.sock").exists());
+}
 
 struct Fixture {
     root: PathBuf,

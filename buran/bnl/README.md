@@ -315,7 +315,37 @@ in `app.gameplay.bnlverify`: instrumentation reported `OK (1 test)`, and
 `libbnl_ld.so` and the libraries and Xwayland executable from the installed
 Gamescope rootfs. That rootfs supplied files only; it was not mounted as `/`.
 
-### Graphical session
+### Private Xwayland session
+
+A launch with every socket transport disabled fails on Thor with `Cannot
+establish any listening sockets`. The diagnostic `bnl-xwayland SESSION LOADER
+RUNTIME` instead binds `SESSION/x11.sock` in a mode-0700 directory and passes
+that descriptor to Xwayland via `-listenfd` instead of creating its usual
+listening sockets under `/tmp`. The instrumentation test starts DroidDeck on
+a private Wayland socket, requests the software `-shm` path, waits for
+`-displayfd`, then uses the existing Kotlin X11 client and an ephemeral
+MIT-MAGIC-COOKIE-1 to check the setup reply. The runner uses `exec`, so the
+test owns the Xwayland PID directly and stops it before removing the session.
+
+On AYN Thor the private listener got Xwayland past `Cannot establish any
+listening sockets`, but startup then failed before `-displayfd`:
+`sh: /usr/bin/xkbcomp: inaccessible or not found`, followed by
+`Failed to activate virtual core keyboard: 2`. The build also warns that an
+unprivileged process cannot use `-nolock`. The X11 setup assertion did not run;
+only the `-version` diagnostic passed. Reproduce the startup blocker with:
+
+```sh
+adb shell am instrument -w -e bnlXwaylandReady true \
+  -e class 'app.gamenative.bnl.BnlXwaylandAndroidTest#reachesXwaylandDisplayReadyOnDroidDeck' \
+  app.gameplay.bnlverify.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+`-xkbdir` selects the XKB data tree, not the compiled-in helper location.
+The next build change needs a relocatable `xkbcomp` invocation and a writable
+XKB output directory. It must still run as the app UID, without adding global
+filesystem mappings or privileges.
+
+### Gamescope migration
 
 Gamescope/Xwayland is the next candidate, but this probe does not close its
 dependencies. Before moving it, verify:

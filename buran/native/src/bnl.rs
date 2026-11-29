@@ -7,8 +7,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -16,6 +17,62 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHILD_EXIT: i32 = 7;
 const TAIL_BYTES: u64 = 8192;
+
+/// Diagnostic only: Xwayland inherits one private listener instead of opening /tmp sockets.
+pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()> {
+    if [session, loader, runtime]
+        .iter()
+        .any(|path| !path.is_absolute())
+        || !session.is_dir()
+        || session.metadata()?.permissions().mode() & 0o777 != 0o700
+    {
+        return Err(invalid(
+            "Xwayland requires absolute paths and a private session directory",
+        ));
+    }
+    let socket = session.join("x11.sock");
+    let listener = UnixListener::bind(&socket)?;
+    let fd = listener.as_raw_fd();
+    // SAFETY: the listener owns this descriptor for the rest of the function;
+    // only this controlled listener is intentionally inherited across exec.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } < 0 {
+        let error = io::Error::last_os_error();
+        let _ = fs::remove_file(socket);
+        return Err(error);
+    }
+    let error = Command::new(loader)
+        .env_clear()
+        .env("LANG", "C")
+        .env("XDG_RUNTIME_DIR", session)
+        .env("WAYLAND_DISPLAY", "wayland-0")
+        .env("TMPDIR", session)
+        .current_dir(session)
+        .arg("--library-path")
+        .arg(env_library_path(session, &runtime.join("usr/lib")))
+        .arg("--inhibit-cache")
+        .arg(runtime.join("usr/bin/Xwayland"))
+        .args([
+            ":99",
+            "-rootless",
+            "-shm",
+            "-nolock",
+            "-listenfd",
+            &fd.to_string(),
+            "-displayfd",
+            "1",
+            "-auth",
+        ])
+        .arg(session.join("Xauthority"))
+        .arg("-xkbdir")
+        .arg(runtime.join("usr/share/X11/xkb"))
+        .exec();
+    let _ = fs::remove_file(socket);
+    Err(error)
+}
+
+fn env_library_path(first: &Path, second: &Path) -> String {
+    format!("{}:{}", first.display(), second.display())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -294,11 +351,7 @@ pub fn run(options: Options) -> RunResult {
         control.set_read_timeout(Some(Duration::from_millis(100)))?;
         control.set_write_timeout(Some(Duration::from_millis(1000)))?;
 
-        let library_path = format!(
-            "{}:{}",
-            options.session.display(),
-            options.native_dir.display()
-        );
+        let library_path = env_library_path(&options.session, &options.native_dir);
         let mut command = if options.mode == Mode::Glibc {
             let mut command = Command::new(&options.loader);
             command
