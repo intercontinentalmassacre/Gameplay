@@ -1,0 +1,33 @@
+name: main follows the latest release tag
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish to main"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: main-from-tag
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Point main at the tagged commit
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          sha=$(git rev-parse "$TAG^{commit}")
+          git push --force origin "$sha:refs/heads/main"

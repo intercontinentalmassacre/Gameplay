@@ -89,6 +89,7 @@ docs/*
 *.md
 !docs/gamescope-experimental.md
 !docs/game-compatibility.md
+!docs/branches.md
 !README.md
 !buran/bnl/README.md
 !FRAME_GENERATION_BACKEND_PLAN.md

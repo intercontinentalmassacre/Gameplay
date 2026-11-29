@@ -129,6 +129,8 @@ The APK is verified for package name, newer version code, size, and SHA-256 befo
 
 Push the version tag (for example, `v0.7`) on a commit from `working-builds` to build the signed APK. On Windows, use `v` followed by `versionName`. For 0.7, run `powershell -ExecutionPolicy Bypass -File .\scripts\release-preflight.ps1 -Tag v0.7` locally before publishing. It requires local `app/keystores/keystore.properties`, which must never be committed.
 
+`main` always points at the latest release tag, `working-builds` is the branch releases are cut from, and `nightly` is fast-forwarded to `working-builds` on every push. Pushing a `v*` tag updates `main` automatically. See [docs/branches.md](docs/branches.md).
+
 ### Optional artwork integration
 
 Automatic artwork lookup for imported games can use a SteamGridDB API key placed in `local.properties`:
