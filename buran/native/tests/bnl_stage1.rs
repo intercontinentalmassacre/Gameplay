@@ -516,3 +516,18 @@ fn describe_reports_the_elf_contract_without_executing() {
     );
     let _ = fs::remove_file(&text);
 }
+
+#[test]
+fn xkbcomp_command_runs_the_packaged_loader_on_the_rootfs_compiler() {
+    let command = bnl::xkbcomp_command(
+        Path::new("/data/app/lib/libbnl_ld.so"),
+        Path::new("/data/user/0/app/files/bnl/session"),
+        Path::new("/data/user/0/app/files/gamescope-runtime/rootfs"),
+    );
+    assert_eq!(
+        command,
+        "\"/data/app/lib/libbnl_ld.so\" --library-path \
+         \"/data/user/0/app/files/bnl/session:/data/user/0/app/files/gamescope-runtime/rootfs/usr/lib\" \
+         \"/data/user/0/app/files/gamescope-runtime/rootfs/usr/bin/xkbcomp\""
+    );
+}

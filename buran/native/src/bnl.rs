@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHILD_EXIT: i32 = 7;
 const TAIL_BYTES: u64 = 8192;
+const XKBCOMP_SHIM: &str = "libbnl_xkbcomp.so";
 
 /// Diagnostic only: Xwayland inherits one private listener instead of opening /tmp sockets.
 pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()> {
@@ -40,7 +41,8 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
         let _ = fs::remove_file(socket);
         return Err(error);
     }
-    let error = Command::new(loader)
+    let mut command = Command::new(loader);
+    command
         .env_clear()
         .env("LANG", "C")
         .env("XDG_RUNTIME_DIR", session)
@@ -64,10 +66,31 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
         ])
         .arg(session.join("Xauthority"))
         .arg("-xkbdir")
-        .arg(runtime.join("usr/share/X11/xkb"))
-        .exec();
+        .arg(runtime.join("usr/share/X11/xkb"));
+    // Xwayland compiles its keymap through a compiled-in xkbcomp path, which has
+    // no /usr/bin on Android. The preload rewrites only that popen() command.
+    if let Some(shim) = loader
+        .parent()
+        .map(|directory| directory.join(XKBCOMP_SHIM))
+        .filter(|path| path.is_file())
+    {
+        command
+            .env("LD_PRELOAD", &shim)
+            .env("BNL_XKBCOMP", xkbcomp_command(loader, session, runtime));
+    }
+    let error = command.exec();
     let _ = fs::remove_file(socket);
     Err(error)
+}
+
+/// The command the xkbcomp preload substitutes for Xwayland's compiled-in path.
+pub fn xkbcomp_command(loader: &Path, session: &Path, runtime: &Path) -> String {
+    format!(
+        "\"{}\" --library-path \"{}\" \"{}\"",
+        loader.display(),
+        env_library_path(session, &runtime.join("usr/lib")),
+        runtime.join("usr/bin/xkbcomp").display(),
+    )
 }
 
 fn env_library_path(first: &Path, second: &Path) -> String {

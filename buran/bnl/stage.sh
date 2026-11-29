@@ -75,6 +75,12 @@ glibc_flags=(
     -Wall -Wextra -Werror -fPIC -shared -nostdlib \
     -Wl,-soname,libbnl_dso.so -Wl,-rpath,'$ORIGIN' -Wl,-z,max-page-size=16384 -Wl,-z,defs \
     "$src/bnl_dso.c" -L"$sysroot/usr/lib" -lc "$clang_rt" -o "$native/libbnl_dso.so"
+# Xwayland's compiled-in xkbcomp path is unreachable on Android; this preload
+# rewrites only that popen() command to the packaged loader and rootfs xkbcomp.
+"$clang" --target=aarch64-linux-gnu --sysroot="$sysroot" -fuse-ld=lld -O2 \
+    -Wall -Wextra -Werror -fPIC -shared -nostdlib \
+    -Wl,-soname,libbnl_xkbcomp.so -Wl,-z,max-page-size=16384 -Wl,-z,defs \
+    "$src/bnl_xkbcomp.c" -L"$sysroot/usr/lib" -lc "$clang_rt" -o "$native/libbnl_xkbcomp.so"
 cp "$sysroot/usr/lib/ld-linux-aarch64.so.1" "$native/libbnl_ld.so"
 cp "$sysroot/usr/lib/libc.so.6" "$native/libbnl_libc.so"
 
@@ -93,14 +99,14 @@ check_interp() {
     fi
 }
 for path in libbnl_ld.so libbnl_libc.so libbnl_probe.so libbnl_child.so libbnl_dso.so \
-            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so; do
+            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so libbnl_xkbcomp.so; do
     check_elf "$native/$path" AArch64
 done
 check_interp "$native/libbnl_probe.so" libbnl_ld.so
 check_interp "$native/libbnl_child.so" libbnl_ld.so
 check_interp "$native/libbnl_bionic_probe.so" /system/bin/linker64
 check_interp "$native/libbnl_bionic_child.so" /system/bin/linker64
-for path in libbnl_probe.so libbnl_child.so libbnl_dso.so; do
+for path in libbnl_probe.so libbnl_child.so libbnl_dso.so libbnl_xkbcomp.so; do
     needed=$(readelf -d "$native/$path" | sed -n 's/.*NEEDED.*\[\(.*\)\].*/\1/p' | tr '\n' ' ')
     if [[ $needed != "libc.so.6 " ]]; then
         printf 'Unexpected glibc dependencies in %s: %s\n' "$path" "$needed" >&2
@@ -120,7 +126,7 @@ check_pages() {
     done < <(readelf -lW "$native/$path" | awk '/^  LOAD/ {print $NF}')
 }
 for path in libbnl_ld.so libbnl_libc.so libbnl_probe.so libbnl_child.so libbnl_dso.so \
-            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so; do
+            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so libbnl_xkbcomp.so; do
     check_pages "$path"
 done
 
@@ -131,7 +137,7 @@ done
     printf 'glibc source: https://sourceware.org/git/glibc.git (tag glibc-2.43)\n'
     printf 'glibc license: LGPL-2.1-or-later (COPYING.LIB)\n'
     for path in libbnl_ld.so libbnl_libc.so libbnl_probe.so libbnl_child.so libbnl_dso.so \
-                libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so; do
+                libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so libbnl_xkbcomp.so; do
         printf '%s sha256: %s\n' "$path" "$(sha256sum "$native/$path" | cut -d ' ' -f 1)"
     done
 } > "$output/assets/bnl/sources.txt"

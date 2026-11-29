@@ -56,6 +56,7 @@ environment. Normal `run`/`run-in` replace the runner with `exec`; only the new
 | `libbnl_bionic_probe.so` | Bionic control probe, `PT_INTERP=/system/bin/linker64` |
 | `libbnl_bionic_child.so` | Bionic child |
 | `libbnl_bionic_dso.so` | Bionic control DSO |
+| `libbnl_xkbcomp.so` | glibc preload that redirects Xwayland's `popen()` keymap compiler |
 
 The files are real files in the APK native library directory, not extracted
 code in writable application storage. The loader and libc are packaged under
@@ -361,16 +362,22 @@ The next build change needs a relocatable `xkbcomp` invocation and a writable
 XKB output directory. It must still run as the app UID, without adding global
 filesystem mappings or privileges.
 
-### xkbcomp blocker
+### xkbcomp reachability
 
-The pinned Xwayland has no runtime override for the keymap compiler. Its binary contains
-the command template `"%s%sxkbcomp" -w %d %s -xkm "%s" -em1 %s -emp %s -eml %s
-"%s%s.xkm"`, but no `XKB_BINDIR` or `XKBCOMP` environment name, and `-xkbdir` relocates
-only the XKB data tree. The recorded failure (`sh: /usr/bin/xkbcomp: inaccessible or not
-found`) therefore cannot be fixed from the launch environment: it needs either a rebuilt
-Xwayland with a relocatable `XKB_BINDIR` and a writable `.xkm` output directory, or a
-filesystem mapping that provides `/usr/bin/xkbcomp`. Until then the private Xwayland
-session stays a diagnostic and the PRoot graphics path remains the production one.
+The pinned Xwayland 24.1.13 has no runtime override for the keymap compiler: the
+binary contains the command template `"%s%sxkbcomp" -w %d %s -xkm "%s" -em1 ...`, and
+`XkbBinDirectory` is the configure-time `XKB_BINDIR`, while `-xkbdir` relocates only the
+XKB data tree. The recorded failure (`sh: /usr/bin/xkbcomp: inaccessible or not found`)
+is the Android shell refusing that absolute path.
+
+`stage.sh` now packages `libbnl_xkbcomp.so`, a glibc preload that rewrites only that
+`popen()` command to `BNL_XKBCOMP` (the packaged loader plus the rootfs `xkbcomp`) and
+passes every other `popen()` call through. `bnl::xwayland` sets `LD_PRELOAD` and
+`BNL_XKBCOMP` when the shim sits next to the loader, and `XDG_RUNTIME_DIR` already
+points at the session, so Xwayland's `.xkm` output lands in the writable session
+directory. The shim logic is validated on the host (rewrite and pass-through); running
+the private Xwayland session on the device is still pending, so the PRoot graphics path
+remains the production one.
 
 ### Gamescope migration
 
