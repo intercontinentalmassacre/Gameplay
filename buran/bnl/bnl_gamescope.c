@@ -88,6 +88,29 @@ static void trace(const char *label, const char *path, int result)
         (void) write(descriptor, line, (bnl_size_t) line_length);
     close(descriptor);
 }
+/* Opt-in tracing of the socket and stat paths used during a device run. */
+static void trace_event(const char *label, long value)
+{
+    static open_fn real_trace_open;
+    const char *directory = getenv("BNL_SHM_DIR");
+    if (!getenv("BNL_TRACE") || !directory || !directory[0])
+        return;
+    if (!real_trace_open)
+        real_trace_open = (open_fn) dlsym(RTLD_NEXT, "open");
+    if (!real_trace_open)
+        return;
+    char path[512];
+    if (snprintf(path, sizeof(path), "%s/trace.log", directory) < 0)
+        return;
+    int descriptor = real_trace_open(path, 1 | 0100 | 02000, 0600);
+    if (descriptor < 0)
+        return;
+    char line[160];
+    int length = snprintf(line, sizeof(line), "%s %ld\n", label, value);
+    if (length > 0)
+        (void) write(descriptor, line, (bnl_size_t) length);
+    close(descriptor);
+}
 static const char *private_dir(void)
 {
     const char *dir = getenv("BNL_SHM_DIR");
@@ -425,6 +448,69 @@ int lstat(const char *path, void *info)
  * Gamescope's steamcompmgr exits when its single XOpenDisplay(":0") fails.
  * Retry for a short while so the display connection waits for the server.
  */
+int accept(int descriptor, void *address, unsigned int *length)
+{
+    static int (*real_accept)(int, void *, unsigned int *);
+    if (!real_accept)
+        real_accept = (int (*)(int, void *, unsigned int *)) dlsym(RTLD_NEXT, "accept");
+    if (!real_accept) {
+        errno = EINVAL;
+        return -1;
+    }
+    int result = real_accept(descriptor, address, length);
+    trace_event("accept", result < 0 ? -errno : result);
+    return result;
+}
+
+int accept4(int descriptor, void *address, unsigned int *length, int flags)
+{
+    static int (*real_accept4)(int, void *, unsigned int *, int);
+    if (!real_accept4)
+        real_accept4 = (int (*)(int, void *, unsigned int *, int)) dlsym(RTLD_NEXT, "accept4");
+    if (!real_accept4) {
+        errno = EINVAL;
+        return -1;
+    }
+    int result = real_accept4(descriptor, address, length, flags);
+    trace_event("accept4", result < 0 ? -errno : result);
+    return result;
+}
+
+int stat64(const char *path, void *info)
+{
+    static int (*real_stat64)(const char *, void *);
+    if (!real_stat64)
+        real_stat64 = (int (*)(const char *, void *)) dlsym(RTLD_NEXT, "stat64");
+    if (!real_stat64) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+        ensure_parent_dir(mapped);
+        use = mapped;
+    }
+    return real_stat64(use, info);
+}
+
+int lstat64(const char *path, void *info)
+{
+    static int (*real_lstat64)(const char *, void *);
+    if (!real_lstat64)
+        real_lstat64 = (int (*)(const char *, void *)) dlsym(RTLD_NEXT, "lstat64");
+    if (!real_lstat64) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+        ensure_parent_dir(mapped);
+        use = mapped;
+    }
+    return real_lstat64(use, info);
+}
 void *XOpenDisplay(const char *name)
 {
     static void *(*real_open_display)(const char *);

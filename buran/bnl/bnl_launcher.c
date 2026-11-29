@@ -50,6 +50,7 @@ int main(int argc, char **argv)
         return 127;
 
     /* Neither program needs the host shim, and their shell cannot load it. */
+    /* Neither program needs the host shim; their shell cannot load it. */
     unsetenv("LD_PRELOAD");
 
     char **arguments = calloc((size_t) argc + 8, sizeof(char *));

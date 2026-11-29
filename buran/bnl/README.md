@@ -461,14 +461,17 @@ expected and proves nothing either way. The child fd table confirms the process 
 wlroots socketpair ends, so the fd is inherited; what fails is the X11 side, where the
 server accepts a connection and never answers the setup request.
 
+Tracing `accept()` from inside Xwayland is not possible the same way: Xwayland runs
+without the host shim, and preloading it breaks its keymap compiler. The reason is
+symbol interposition: the shim successfully overrides `open`, `stat`, `mkdir`, `bind`
+and `shm_open`, but Xwayland reaches `execl()` through a path the override does not take,
+so the bionic shell tries to load the glibc shim and dies. Gamescope itself is unaffected
+because the shim is preloaded into it, not into its children.
+
 Further progress needs debugging inside the vendored wlroots/Xwayland pair rather than
 from the outside. The cheapest next step is a Gamescope build from source with wlroots
 logging enabled (the release binary ships without those messages), so the readiness
 path can be traced directly. Until then the PRoot graphics path stays the production one.
-and then try a pre-warmed display connection: a helper thread performs
-`XOpenDisplay` while the loop is free and the shim returns the cached display from the
-callback.
-argument set (two `-listenfd`s, `-core`, `-terminate`) and bisect until it stops
 accepting. That keeps the debugging loop short and does not depend on Gamescope.'s
 timing.
 

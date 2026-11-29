@@ -169,6 +169,76 @@ fn env_library_path(first: &Path, second: &Path) -> String {
     format!("{}:{}", first.display(), second.display())
 }
 
+/// Runs one external component under BNL supervision.
+///
+/// The component keeps its own implementation; the loader verifies the artifact
+/// contract (absolute path, ELF ABI, optional SHA-256), starts it in a scrubbed
+/// environment inside the session directory and reports what happened.
+pub fn component(artifact: &Path, arguments: &[std::ffi::OsString]) -> io::Result<String> {
+    if !artifact.is_absolute() || !artifact.is_file() {
+        return Err(invalid("component requires an absolute artifact path"));
+    }
+    let info = elf_info(artifact)?;
+    let abi = match info.interpreter() {
+        Some(interpreter) if interpreter.contains("linker64") => "bionic",
+        Some(_) => "glibc",
+        None => "static",
+    };
+    if let Ok(expected) = std::env::var("BNL_COMPONENT_ABI")
+        && expected != abi
+    {
+        return Err(invalid("component ABI does not match the artifact"));
+    }
+    if let Ok(expected) = std::env::var("BNL_COMPONENT_SHA256") {
+        let mut hasher = Sha256::new();
+        hasher.update(fs::read(artifact)?);
+        let actual = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if actual != expected.to_ascii_lowercase() {
+            return Err(invalid("component digest does not match the artifact"));
+        }
+    }
+
+    let mut command = Command::new(artifact);
+    command.args(arguments).env_clear();
+    for name in ["PATH", "LANG", "TMPDIR", "XDG_RUNTIME_DIR"] {
+        if let Ok(value) = std::env::var(name) {
+            command.env(name, value);
+        }
+    }
+    for (name, value) in std::env::vars() {
+        if let Some(suffix) = name.strip_prefix("BNL_PASS_")
+            && !suffix.is_empty()
+        {
+            command.env(suffix, value);
+        }
+    }
+    if let Ok(session) = std::env::var("BNL_SESSION") {
+        let directory = PathBuf::from(session);
+        if !directory.is_absolute() {
+            return Err(invalid("BNL_SESSION must be absolute"));
+        }
+        command.current_dir(directory);
+    }
+
+    let output = command.output()?;
+    let exit = match output.status.code() {
+        Some(code) => code.to_string(),
+        None => "signal".to_string(),
+    };
+    Ok(format!(
+        "path={}\nabi={}\nexit={}\nstdout={}\nstderr={}",
+        artifact.display(),
+        abi,
+        exit,
+        String::from_utf8_lossy(&output.stdout).trim_end(),
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+    ))
+}
+
 /// Reports the ELF facts a BNL launch validates, without executing anything.
 pub fn describe(path: &Path) -> io::Result<String> {
     let info = elf_info(path)?;
