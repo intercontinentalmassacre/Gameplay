@@ -38,30 +38,34 @@ jobs:
           previous=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
 
           git checkout -B main "$TAG"
-          if git cat-file -e origin/main:CHANGELOG.md 2>/dev/null; then
-            git checkout origin/main -- CHANGELOG.md
-            git show origin/main:CHANGELOG.md | sed '1,4d' > /tmp/previous-changelog.md
+          if git show "$TAG:CHANGELOG.md" 2>/dev/null | grep -q "^## ${version} "; then
+            echo "The tag already documents $version in CHANGELOG.md; publishing main as tagged."
           else
-            : > /tmp/previous-changelog.md
-          fi
-
-          {
-            printf '# Changelog\n\nAll notable changes to Gameplay are documented here.\n\n'
-            printf '## %s — %s\n\n' "$version" "$date"
-            if [ -n "$previous" ]; then
-              git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
+            if git cat-file -e origin/main:CHANGELOG.md 2>/dev/null; then
+              git checkout origin/main -- CHANGELOG.md
+              git show origin/main:CHANGELOG.md | sed '1,4d' > /tmp/previous-changelog.md
             else
-              printf -- '- Initial release.\n'
+              : > /tmp/previous-changelog.md
             fi
-            printf '\n'
-            cat /tmp/previous-changelog.md
-          } > CHANGELOG.tmp
-          mv CHANGELOG.tmp CHANGELOG.md
 
-          git add CHANGELOG.md
-          git -c user.name="github-actions[bot]" \
-              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -m "Release $version: publish main and changelog"
+            {
+              printf '# Changelog\n\nAll notable changes to Gameplay are documented here.\n\n'
+              printf '## %s — %s\n\n' "$version" "$date"
+              if [ -n "$previous" ]; then
+                git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
+              else
+                printf -- '- Initial release.\n'
+              fi
+              printf '\n'
+              cat /tmp/previous-changelog.md
+            } > CHANGELOG.tmp
+            mv CHANGELOG.tmp CHANGELOG.md
+
+            git add CHANGELOG.md
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -m "Release $version: publish main and changelog"
+          fi
 
           if git push --force origin main; then
             echo "main now points at $TAG with the $version changelog entry."

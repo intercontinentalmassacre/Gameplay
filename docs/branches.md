@@ -28,6 +28,10 @@ per non-merge commit between the previous tag and the new one, then keeps every 
 entry below it. The entry is committed on `main` together with the release, so the
 published branch always explains what shipped.
 
+If the tagged commit already carries a `## <version>` section (the curated release
+notes prepared before tagging), the workflow keeps it and only moves `main`, so
+hand-written notes are never duplicated or replaced.
+
 The generated list is a starting point: the curated wording, grouping and omissions of
 a release are edited by hand in `CHANGELOG.md` when the tag is prepared. Generate the
 entry locally the same way if you publish a tag from a fork:
