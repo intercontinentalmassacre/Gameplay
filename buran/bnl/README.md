@@ -290,6 +290,33 @@ substitute for the ARM64 target.
 
 ## Next component
 
+### Native Xwayland loader check
+
+`BnlXwaylandAndroidTest` runs the existing Gamescope rootfs's `Xwayland
+-version` using the packaged glibc loader, with no PRoot, inherited environment,
+or changes to the normal graphics session. It exercises executable mapping and
+dependency resolution from the Gameplay app context. It does **not** open a
+Wayland connection or start an X11 server.
+
+Build and install the matching instrumentation APK as above, then run:
+
+```sh
+adb shell am instrument -w \
+  -e class app.gamenative.bnl.BnlXwaylandAndroidTest \
+  app.gameplay.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Use the matching package suffix if the app was installed alongside an existing
+build. The test prints the actual argv and Xwayland output to Android logcat.
+
+Passed on AYN Thor (Android 13 / API 33, target SDK 36, ARM64, 4 KiB pages)
+in `app.gameplay.bnlverify`: instrumentation reported `OK (1 test)`, and
+`Xwayland -version` exited with code 0. The actual argv used the packaged
+`libbnl_ld.so` and the libraries and Xwayland executable from the installed
+Gamescope rootfs. That rootfs supplied files only; it was not mounted as `/`.
+
+### Graphical session
+
 Gamescope/Xwayland is the next candidate, but this probe does not close its
 dependencies. Before moving it, verify:
 
