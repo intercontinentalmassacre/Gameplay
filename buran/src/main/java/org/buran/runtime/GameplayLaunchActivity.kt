@@ -32,6 +32,7 @@ internal const val GAMEPLAY_QUICK_MENU_BUTTON = "org.buran.runtime.GAMEPLAY_QUIC
 internal const val GAMEPLAY_RESTART_GAME = "restartGame"
 internal const val GAMEPLAY_STEAM_APP_ID = "steamAppId"
 internal const val GAMEPLAY_STEAM_INSTALL_SCRIPTS = "buranSteamInstallScripts"
+internal const val GAMEPLAY_STEAM_LANGUAGE = "buranSteamLanguage"
 
 /** Launches a local installation and returns the Gamescope session result to Gameplay. */
 class GameplayLaunchActivity : Activity() {
@@ -213,6 +214,7 @@ class GameplayLaunchActivity : Activity() {
                         gameIntent.putExtra(BuranControllerInput.EXTRA, it)
                     }
                     if (isBuranEmbedded && request.steamAppId != null) {
+                        gameIntent.putExtra(GAMEPLAY_STEAM_LANGUAGE, intent.getStringExtra(GAMEPLAY_STEAM_LANGUAGE))
                         intent.getStringArrayListExtra(GAMEPLAY_STEAM_INSTALL_SCRIPTS)?.let {
                             gameIntent.putStringArrayListExtra(GAMEPLAY_STEAM_INSTALL_SCRIPTS, it)
                         }

@@ -308,6 +308,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     SteamInstallDependencies.resolve(
                         applicationContext, it.directory, if (nativeSteam != null) 64 else engine.bits,
                         intent.getStringArrayListExtra(GAMEPLAY_STEAM_INSTALL_SCRIPTS).orEmpty(),
+                        intent.getStringExtra(GAMEPLAY_STEAM_LANGUAGE),
                     )
                 }
                 if (dependencies != null && nativeSteam == null && engine != WindowsEngine.FEX) {
@@ -316,6 +317,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     )
                 }
                 if (desktop) showDependencyInput()
+                if (closing || stopRequested || hostFailure != null) return@thread
                 val guest = if (nativeSteam != null) {
                     nativeSteam.start(
                         applicationContext, checkNotNull(external), display, gameArguments, dependencies,
@@ -385,6 +387,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 var nextFpsReport = 0L
                 var measuringFps = false
                 var previousContent: GamescopeGameWindow.Content? = null
+                var reportedWindowReady = false
                 while (!guest.waitFor(250, TimeUnit.MILLISECONDS)) {
                     if (closing || stopRequested || hostFailure != null) return@thread
                     val demand = fpsDemand
@@ -438,8 +441,11 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                         val finished = try {
                             if (isBuranEmbedded) {
                                 val content = monitor.content()
-                                if (content != null && content != previousContent) {
-                                    if (previousContent == null) sendEvent("window_ready")
+                                if (content != previousContent) {
+                                    if (content != null && !reportedWindowReady) {
+                                        reportedWindowReady = true
+                                        sendEvent("window_ready")
+                                    }
                                     previousContent = content
                                     runOnUiThread {
                                         if (!closing && !stopRequested) {
@@ -581,6 +587,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 arrayListOf("keyboard", "disableMouse", "touchscreenMode", "restart", "outputFps", "fpsLimit", "performanceHud")
                     .apply {
                         if (isBuranEmbedded) add("scaling")
+                        if (physicalGamepad != null) add("physicalController")
                         if (host.framegenAvailable) add("framegen2x")
                         if (host.supportsFramegenMultipliers) add("framegenMultipliers")
                     })
@@ -793,10 +800,20 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     }
 
     private fun updateViewport() {
-        val content = gameContent ?: return
+        val content = gameContent
         val width = host.width.toFloat()
         val height = host.height.toFloat()
         if (width <= 0 || height <= 0) return
+        if (content == null) {
+            host.scaleX = 1f
+            host.scaleY = 1f
+            host.translationX = 0f
+            host.translationY = 0f
+            contentViewport.set(0f, 0f, width, height)
+            viewportMask?.invalidate()
+            host.mouse?.updateViewport(RectF(0f, 0f, 1f, 1f), contentViewport)
+            return
+        }
         val fitX = width / content.width
         val fitY = height / content.height
         val scale = when (scalingMode) {

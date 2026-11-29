@@ -2645,7 +2645,9 @@ private fun preLaunchApp(
             launchWithBuran != null && BuranGameLaunch.isSelected(context, appId)
         ) {
             try {
-                val intent = checkNotNull(BuranGameLaunch.playIntent(context, appId, existing)) {
+                val steamOnlineAllowed = gameSource == GameSource.STEAM && !explicitSteamOffline &&
+                    !(existing?.isSteamOfflineMode ?: PrefManager.steamOfflineMode)
+                val intent = checkNotNull(BuranGameLaunch.playIntent(context, appId, existing, steamOnlineAllowed)) {
                     context.getString(R.string.local_runtime_buran_incompatible)
                 }
                 BuranCpuPackages.attach(context, existing, intent)
@@ -2657,8 +2659,6 @@ private fun preLaunchApp(
                 intent.putExtra("touchSensitivity", touchSensitivity)
                 intent.putExtra(BURAN_CONTROLLER_INPUT, buranControllerInput(existing))
                 buranControllerBindings(controllerProfile)?.let { intent.putExtra(BURAN_PHYSICAL_CONTROLLER, it) }
-                val steamOnlineAllowed = gameSource == GameSource.STEAM && !explicitSteamOffline &&
-                    !(existing?.isSteamOfflineMode ?: PrefManager.steamOfflineMode)
                 val requiresSteamClient = gameSource == GameSource.STEAM &&
                     (intent.getBooleanExtra("usesSteamClient", false) ||
                         (steamOnlineAllowed && intent.getBooleanExtra("hasSteamApi", false)))

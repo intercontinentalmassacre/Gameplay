@@ -253,12 +253,13 @@ internal fun PhysicalControllerConfigSection(
             current = workingBindings,
             defaults = defaultBindings,
             onApply = { bindings ->
+                val supported = if (supportsRadialMenu) bindings else bindings.filterValues { it != Binding.OPEN_RADIAL_MENU }
                 if (showDraftLayouts) {
                     workingBindings.clear()
-                    workingBindings.putAll(bindings)
+                    workingBindings.putAll(supported)
                     showDraftLayouts = false
                 } else {
-                    saveBindings(bindings)
+                    saveBindings(supported)
                 }
             },
             onDismiss = dismissLayouts,

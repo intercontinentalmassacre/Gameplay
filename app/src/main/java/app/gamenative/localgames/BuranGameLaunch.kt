@@ -26,6 +26,7 @@ internal object BuranGameLaunch {
     private const val ACTION = "org.buran.runtime.PLAY_GAME"
     private const val ACTIVITY = "org.buran.runtime.GameplayLaunchActivity"
     private const val PREFERENCES = "local_game_runtimes"
+    private const val STEAM_CLIENT = "steam-client:"
     private const val WINE_DESKTOP = "wine-desktop:"
     private const val FRAMEGEN_2X = "framegen-2x:"
     private const val FRAMEGEN_MULTIPLIER = "framegen-multiplier:"
@@ -40,7 +41,7 @@ internal object BuranGameLaunch {
     }
 
     private fun previouslyUsedSteam(context: Context, appId: String) =
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("steam-client:" + appId, false)
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(STEAM_CLIENT + appId, false)
 
     fun observeSelection(context: Context, appId: String): Flow<Runtime> = callbackFlow {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -57,6 +58,7 @@ internal object BuranGameLaunch {
     fun select(context: Context, appId: String, runtime: Runtime) {
         val editor = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
         if (runtime != Runtime.WINLATOR) editor.putBoolean(appId, true) else editor.remove(appId)
+        editor.remove(STEAM_CLIENT + appId)
         editor.apply()
     }
 
@@ -94,13 +96,14 @@ internal object BuranGameLaunch {
         context: Context,
         appId: String,
         container: Container?,
+        steamOnlineAllowed: Boolean = false,
     ): Intent? {
         if (!isAvailable()) return null
         val explicitClient = previouslyUsedSteam(context, appId) ||
             container?.isLaunchBionicSteam == true || container?.isLaunchRealSteam == true
-        val permitsArm64Ec = BuranInstalledProton.configuredVersion(container) != null || explicitClient
+        val permitsArm64Ec = BuranInstalledProton.configuredVersion(container) != null
         if (ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM) {
-            return steamPlayIntent(context, appId, container, permitsArm64Ec, explicitClient)?.apply {
+            return steamPlayIntent(context, appId, container, permitsArm64Ec, explicitClient, steamOnlineAllowed)?.apply {
                 putExtra("wineDesktop", wineDesktop(context, appId))
                 putFramegenMultiplier(context, appId)
             }
@@ -141,7 +144,8 @@ internal object BuranGameLaunch {
         }
     }
 
-    private fun steamPlayIntent(context: Context, appId: String, container: Container?, permitsArm64Ec: Boolean, explicitClient: Boolean): Intent? {
+    private fun steamPlayIntent(context: Context, appId: String, container: Container?, permitsArm64Ec: Boolean,
+                                explicitClient: Boolean, steamOnlineAllowed: Boolean): Intent? {
         if (container?.platform.equals(Container.PLATFORM_ANDROID, ignoreCase = true)) return null
         val gameId = ContainerUtils.extractGameIdFromContainerId(appId)
         val info = SteamService.getAppInfoOf(gameId) ?: return null
@@ -161,14 +165,17 @@ internal object BuranGameLaunch {
         val args = ProcessHelper.splitCommand(SteamUtils.launchConfigArguments(launchInfo, relative)).toList() +
             ProcessHelper.splitCommand(container?.execArgs.orEmpty())
         val workingDirectory = launchInfo?.workingDir.orEmpty().trim().replace('\\', '/').trimEnd('/')
-        return playIntent(context, appId, GameFiles(root, target), info.name, args, permitsArm64Ec)?.apply {
-            val plugins = target.parentFile.resolve(target.nameWithoutExtension + "_Data/Plugins")
-            val steamApi = listOf(target.parentFile, root, plugins, plugins.resolve("x86"), plugins.resolve("x86_64")).any { dir ->
-                listOf("steam_api.dll", "steam_api64.dll").any { dir.resolve(it).isFile }
-            }
+        val plugins = target.parentFile.resolve(target.nameWithoutExtension + "_Data/Plugins")
+        val steamApi = listOf(target.parentFile, root, plugins, plugins.resolve("x86"), plugins.resolve("x86_64")).any { dir ->
+            listOf("steam_api.dll", "steam_api64.dll").any { dir.resolve(it).isFile }
+        }
+        // The Steam-client fallback uses the ARM64 Wine loader and WoW64 FEX for x86 guests.
+        val usesArm64Ec = permitsArm64Ec || (steamOnlineAllowed && (explicitClient || steamApi))
+        return playIntent(context, appId, GameFiles(root, target), info.name, args, usesArm64Ec)?.apply {
             putExtra("usesSteamClient", explicitClient)
             putExtra("hasSteamApi", steamApi)
             putExtra("steamAppId", gameId)
+            container?.language?.takeIf { it.isNotBlank() }?.let { putExtra("buranSteamLanguage", it) }
             val scripts = InstallScriptExecutor.embeddedScriptPaths(info, root)
             if (scripts.isNotEmpty()) putStringArrayListExtra("buranSteamInstallScripts", ArrayList(scripts))
             if (workingDirectory.isNotEmpty()) putExtra("workingDirectory", workingDirectory)

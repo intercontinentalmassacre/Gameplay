@@ -32,7 +32,7 @@ object BionicSteamAssetsDependency : LaunchDependency {
     private const val STEAM_EXE = "steam.exe"
     private const val STEAM_EXE_PROTON11 = "steam-proton11.exe"
     private const val BIONIC_STEAM_VERSION = "20260709"
-    private const val BIONIC_STEAM_ARCHIVE = "steam-androidarm64-$BIONIC_STEAM_VERSION.tzst"
+    internal const val BIONIC_STEAM_ARCHIVE = "steam-androidarm64-$BIONIC_STEAM_VERSION.tzst"
     private const val BIONIC_STEAM_MARKER = ".bionic_steam_version"
     private const val STEAMCLIENT_DLLS_ARCHIVE = "steamclient-dlls-20260619.tzst"
     private const val LSTEAMCLIENT_DLL = "lsteamclient.dll"
@@ -59,6 +59,12 @@ object BionicSteamAssetsDependency : LaunchDependency {
         "proton-11.0-2-x86_64-13",
         "proton-11.0-2-arm64ec-13",
     )
+
+    // Only the explicit archive mapping establishes compatibility, not the major-version heuristic.
+    internal fun compatibleSteamKitVersions(version: String): List<String> {
+        val archive = LSTEAMCLIENT_ARCHIVE_BY_WINE[version] ?: return emptyList()
+        return LSTEAMCLIENT_ARCHIVE_BY_WINE.keys.filter { it != version && LSTEAMCLIENT_ARCHIVE_BY_WINE[it] == archive }
+    }
 
     /**
      * Wine versions that ship a dedicated steam.exe helper. steam.exe is

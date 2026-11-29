@@ -140,7 +140,7 @@ fn execute(args: &[OsString]) -> io::Result<()> {
         [op] if op == "probe" => probe(),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
+            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS [SCOPE:RELATIVE_PATH ...] | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
         )),
     }
 }

@@ -1,5 +1,6 @@
 package app.gamenative.localgames
 
+import app.gamenative.utils.launchdependencies.BionicSteamAssetsDependency
 import com.winlator.core.KeyValueSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,15 @@ import java.io.File
 class BuranGameLaunchTest {
     @get:Rule
     val files = TemporaryFolder()
+
+    @Test
+    fun borrowsSteamKitsOnlyBetweenProtonBuildsWithTheSameExplicitArchive() {
+        assertEquals(
+            listOf("proton-10.0-4-arm64ec-1"),
+            BionicSteamAssetsDependency.compatibleSteamKitVersions(BuranInstalledProton.STEAM_CLIENT_PROTON),
+        )
+        assertEquals(emptyList<String>(), BionicSteamAssetsDependency.compatibleSteamKitVersions("proton-10.0-9-arm64ec-1"))
+    }
 
     @Test
     fun forwardsDxvkSettingsAndPreservesThePocketProfileConfig() {

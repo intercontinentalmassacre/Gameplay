@@ -79,8 +79,9 @@ class InstallScriptExecutorTest {
 
     @Test
     fun matchesOS_acceptsMatchingOsType() {
-        val requirement = OSRequirement(osType = "10")
-        assertTrue(InstallScriptExecutor.matchesOS(requirement, is64Bit = false))
+        for (name in listOf("10", "Windows 10")) {
+            assertTrue(InstallScriptExecutor.matchesOS(OSRequirement(osType = name), is64Bit = false))
+        }
     }
 
     // --- stripHivePrefix tests ---

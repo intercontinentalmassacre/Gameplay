@@ -161,7 +161,14 @@ internal class BionicSteamRuntime private constructor(
             val overrides = session["WINEDLLOVERRIDES"] ?: "winemenubuilder.exe=d"
             val dxvkFiles = dxvk?.files(request.game.bits).orEmpty()
             val dxvkOverrides = DxvkComponents.overrides(dxvkFiles.keys)
-            val shaderLibraries = dependencies?.legacyShaderLibraries(prefix, request.game.bits).orEmpty()
+            val shaderLibraries = try {
+                dependencies?.legacyShaderLibraries(prefix, request.game.bits).orEmpty()
+            } catch (error: InterruptedException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("BuranShaderCache", "Could not prepare legacy shader libraries", error)
+                emptyList()
+            }
             val gameOverrides = listOfNotNull(overrides, dxvkOverrides,
                 shaderLibraries.takeIf { it.isNotEmpty() }?.joinToString(",", postfix = "=n,b")
             ).filter(String::isNotBlank).joinToString(";")
@@ -211,12 +218,8 @@ internal class BionicSteamRuntime private constructor(
         cancelled: BooleanSupplier,
         onReplay: Runnable,
     ) {
-        val bridge = try {
-            Class.forName("app.gamenative.shadercache.BuranFossilizeBridge")
-        } catch (_: ClassNotFoundException) {
-            return // The standalone Buran APK has no Gameplay shader cache manager.
-        }
         try {
+            val bridge = Class.forName("app.gamenative.shadercache.BuranFossilizeBridge")
             val method = bridge.getMethod("prepare", Context::class.java, String::class.java,
                 Map::class.java, BooleanSupplier::class.java, Runnable::class.java)
             @Suppress("UNCHECKED_CAST")
@@ -227,12 +230,16 @@ internal class BionicSteamRuntime private constructor(
                 environment.remove("FOSSILIZE_DUMP_PATH_READ_ONLY")
                 environment.putAll(capture)
             }
+        } catch (_: ClassNotFoundException) {
+            // The standalone Buran APK has no Gameplay shader cache manager.
         } catch (error: InvocationTargetException) {
             val cause = error.targetException
             if (cause is InterruptedException) throw cause
             Log.w("BuranShaderCache", "Fossilize preparation failed", cause)
-        } catch (error: ReflectiveOperationException) {
-            Log.w("BuranShaderCache", "Fossilize bridge unavailable", error)
+        } catch (error: InterruptedException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("BuranShaderCache", "Fossilize preparation failed", error)
         }
     }
 

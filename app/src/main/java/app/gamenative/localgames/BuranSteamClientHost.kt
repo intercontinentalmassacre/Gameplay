@@ -10,8 +10,6 @@ import app.gamenative.SteamBootstrap
 import app.gamenative.service.SteamService
 import app.gamenative.utils.launchdependencies.BionicSteamAssetsDependency
 import com.winlator.container.Container
-import com.winlator.contents.ContentProfile
-import com.winlator.contents.ContentsManager
 import com.winlator.core.TarCompressorUtils
 import com.winlator.core.WineRegistryEditor
 import com.winlator.xenvironment.ImageFs
@@ -50,15 +48,8 @@ internal object BuranSteamClientHost {
         if (configured != null && major != null) {
             val selectedWine = BuranInstalledProton.resolve(context, configured)
                 ?: error(context.getString(R.string.buran_proton_not_installed, configured))
-            val pattern = Regex("proton-$major\\.[0-9.]+(?:-[0-9]+)?-arm64ec(?:-[0-9]+)?")
-            val shared = context.filesDir.resolve("imagefs_shared/proton").list().orEmpty().toList()
-            val contents = ContentsManager(context).also { it.syncContents() }
-            val profiles = contents.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_PROTON).orEmpty()
-                .map { "proton-" + it.verName.lowercase(Locale.ROOT).removePrefix("proton-") }
-            val alternatives = (shared + profiles).filter(pattern::matches).distinct().sortedByDescending {
-                Regex("[0-9]+").findAll(it).joinToString(".") { number -> number.value.padStart(8, '0') }
-            }
-            for (version in (listOf(configured) + alternatives).distinct()) {
+            val alternatives = BionicSteamAssetsDependency.compatibleSteamKitVersions(configured)
+            for (version in listOf(configured) + alternatives) {
                 val wine = BuranInstalledProton.resolve(context, version) ?: continue
                 val library = wine.resolve("lib/wine")
                 val helper = library.resolve("i386-windows/steam.exe")
@@ -67,7 +58,7 @@ internal object BuranSteamClientHost {
                     return SteamProton(configured, selectedWine, helper, library.takeIf { wine != selectedWine })
                 }
             }
-            if (major == 10) return SteamProton(configured, selectedWine, null)
+            if (configured == PROTON_ID || PROTON_ID in alternatives) return SteamProton(configured, selectedWine, null)
             error(context.getString(R.string.buran_steam_client_unavailable))
         }
         val wine = BuranInstalledProton.resolve(context, PROTON_ID)
@@ -140,24 +131,24 @@ internal object BuranSteamClientHost {
                     }
                 }
                 staging
-            } else if (libraryNames.all { imageFs.libDir.resolve(it).isFile }) {
+            } else if (hasClientLibraries(imageFs.libDir)) {
                 imageFs.libDir
             } else {
                 val staging = workspace.resolve("android").apply { mkdir() }
                 val installed = TarCompressorUtils.extractWithoutLinks(TarCompressorUtils.Type.ZSTD,
-                    imageFs.filesDir.resolve("steam-androidarm64-20260709.tzst"), staging) { entry, size ->
+                    imageFs.filesDir.resolve(BionicSteamAssetsDependency.BIONIC_STEAM_ARCHIVE), staging) { entry, size ->
                     val relative = entry.toPath().normalize()
                     val name = entry.name
                     if (name in libraryNames && relative == staging.resolve("usr/lib/$name").toPath() &&
                         size in 1..128L * 1024 * 1024) staging.resolve(name) else null
                 }
-                check(installed && libraryNames.all { staging.resolve(it).length() > 0 }) {
+                check(installed && hasClientLibraries(staging)) {
                     context.getString(R.string.buran_steam_client_unavailable)
                 }
                 staging
             }
-            val lib = File(libDir, "libsteamclient.so").takeIf { it.isFile && it.canRead() }
-                ?: error(context.getString(R.string.buran_steam_client_unavailable))
+            check(hasClientLibraries(libDir)) { context.getString(R.string.buran_steam_client_unavailable) }
+            val lib = libDir.resolve("libsteamclient.so")
             val home = File(context.filesDir, "buran-steam-host/$accountId/${auth.generation}")
             val steamRoot = File(home, "Steam")
             val breakpad = File(home, "breakpad")
@@ -224,6 +215,10 @@ internal object BuranSteamClientHost {
         }
     }
 
+    private fun hasClientLibraries(directory: File): Boolean = libraryNames.all { name ->
+        directory.resolve(name).let { it.isFile && it.canRead() && it.length() > 0 }
+    }
+
     @Synchronized
     private fun prepareGuest(
         context: Context,
@@ -249,7 +244,9 @@ internal object BuranSteamClientHost {
         if (proton.bridgeRoot != null) {
             for (name in bridges) {
                 val target = guestLib.resolve(name)
-                check(target.parentFile.canonicalFile.toPath().startsWith(wineRoot.toPath()))
+                val parent = checkNotNull(target.parentFile)
+                check(parent.canonicalFile.toPath().startsWith(wineRoot.toPath()))
+                Files.createDirectories(parent.toPath())
                 Files.copy(proton.bridgeRoot.resolve(name).toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         } else if (proton.helper == null && packagedBridge) {

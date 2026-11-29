@@ -113,7 +113,7 @@ pub fn resolve(
     scripts.truncate(MAX_SCRIPTS);
 
     let mut plan = Plan::default();
-    let mut markers = HashSet::new();
+    let mut invocations = HashSet::new();
     let mut installed = HashSet::new();
     for script in scripts {
         collect_script(
@@ -123,7 +123,7 @@ pub fn resolve(
             language,
             prefix_bits,
             &mut plan,
-            &mut markers,
+            &mut invocations,
             &mut installed,
         );
     }
@@ -162,7 +162,7 @@ pub fn write(plan: &Plan, mut out: impl Write) -> io::Result<()> {
             entry.key, entry.name, entry.kind, entry.value
         )?;
     }
-    Ok(())
+    out.write_all(b"END\n")
 }
 
 fn collect_scripts(
@@ -377,7 +377,7 @@ fn collect_script(
     language: &str,
     bits: u32,
     plan: &mut Plan,
-    markers: &mut HashSet<String>,
+    invocations: &mut HashSet<(PathBuf, Vec<String>, String, String, i64)>,
     installed: &mut HashSet<PathBuf>,
 ) {
     let Ok(metadata) = fs::metadata(script) else {
@@ -411,7 +411,10 @@ fn collect_script(
         if action
             .os_type
             .as_deref()
-            .is_some_and(|value| value != CLAIMED_OS_TYPE)
+            .is_some_and(|value| {
+                let value = value.trim();
+                value != CLAIMED_OS_TYPE && !value.eq_ignore_ascii_case("Windows 10")
+            })
         {
             continue;
         }
@@ -459,16 +462,18 @@ fn collect_script(
         if !installer {
             continue;
         }
-        let (marker, value) = marker(&action, script);
-        if !markers.insert(marker.clone()) || !installed.insert(executable.clone()) {
+        let (marker, value) = marker(&action, script, game, shared);
+        let minimum = action.minimum.max(1);
+        if !invocations.insert((executable.clone(), arguments.clone(), marker.to_lowercase(), value.to_lowercase(), minimum)) {
             continue;
         }
+        installed.insert(executable.clone());
         plan.steps.push(Step {
             executable,
             arguments,
             marker,
             value,
-            minimum: action.minimum.max(1),
+            minimum,
         });
     }
     for entry in registry_actions(&nodes, language, &variables) {
@@ -587,7 +592,8 @@ fn registry_actions(
     };
     let mut entries = Vec::new();
     for key_node in &section.children {
-        let key = hive_key(&expand(&key_node.name, variables));
+        let expanded = expand(&key_node.name, variables);
+        let Some(key) = hive_key(&expanded) else { continue };
         if !valid_registry_key(&key) {
             continue;
         }
@@ -907,7 +913,7 @@ fn split_command(command: &str) -> Vec<String> {
     arguments
 }
 
-fn marker(action: &RunAction, script: &Path) -> (String, String) {
+fn marker(action: &RunAction, script: &Path, game: &Path, shared: Option<&Path>) -> (String, String) {
     if let Some(key) = action
         .has_run_key
         .as_deref()
@@ -916,24 +922,24 @@ fn marker(action: &RunAction, script: &Path) -> (String, String) {
         let hive = if is_hkcu(key) { "HKCU" } else { "HKLM" };
         return (
             format!(
-                "{hive}\\{}\\{}",
-                strip_hive(key).trim_end_matches('\\'),
-                action.name
+                "{hive}\\{}",
+                strip_hive(key).trim_end_matches('\\')
             ),
             action.name.clone(),
         );
     }
-    let name = script
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("installscript.vdf");
+    let (scope, relative) = if let Some(relative) = shared.and_then(|root| script.strip_prefix(root).ok()) {
+        ("shared", relative)
+    } else {
+        ("game", script.strip_prefix(game).unwrap_or(script))
+    };
+    let identity = format!("{scope}\0{}\0{}", relative.display(), action.name);
     (
         format!(
-            "HKLM\\Software\\Buran\\InstallScript\\{:08x}\\{}",
-            fnv1a(name.as_bytes()),
-            action.name
+            "HKLM\\Software\\Buran\\InstallScript\\{:08x}",
+            fnv1a(identity.as_bytes())
         ),
-        action.name.clone(),
+        "Complete".to_string(),
     )
 }
 
@@ -952,7 +958,7 @@ fn valid_registry_key(key: &str) -> bool {
 
 fn is_hkcu(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    key.starts_with("hkcu") || key.starts_with("hkey_current_user")
+    key.starts_with("hkcu\\") || key.starts_with("hkey_current_user\\")
 }
 
 fn is_hklm(key: &str) -> bool {
@@ -960,9 +966,14 @@ fn is_hklm(key: &str) -> bool {
     key.starts_with("hklm\\") || key.starts_with("hkey_local_machine\\")
 }
 
-fn hive_key(key: &str) -> String {
+fn hive_key(key: &str) -> Option<String> {
+    let original = key.split('\\').next()?.to_ascii_uppercase();
+    if !is_hkcu(key) && !is_hklm(key) && (original.starts_with("HKEY_") ||
+        matches!(original.as_str(), "HKCR" | "HKU" | "HKCC" | "HKPD" | "HKDD")) {
+        return None;
+    }
     let hive = if is_hkcu(key) { "HKCU" } else { "HKLM" };
-    format!("{hive}\\{}", strip_hive(key))
+    Some(format!("{hive}\\{}", strip_hive(key)))
 }
 
 fn strip_hive(key: &str) -> &str {
@@ -1066,12 +1077,18 @@ fn redist_step(
         return None;
     }
     Some(Step {
+        value: redist_value(game, &executable, family),
         executable,
         arguments: arguments.iter().map(|value| value.to_string()).collect(),
         marker: "HKLM\\Software\\Buran\\Redist".to_string(),
-        value: family.to_string(),
         minimum: 1,
     })
+}
+
+fn redist_value(game: &Path, executable: &Path, family: &str) -> String {
+    // The path includes both the release directory and the installer filename/architecture.
+    let relative = executable.strip_prefix(game).unwrap_or(executable);
+    format!("{family}-{:08x}", fnv1a(relative.as_os_str().as_encoded_bytes()))
 }
 
 fn scan_redist(
@@ -1088,7 +1105,8 @@ fn scan_redist(
             continue;
         }
         let mut files = Vec::new();
-        if collect_files(&directory, MAX_SCAN_DEPTH, &mut files).is_err() {
+        let mut budget = MAX_SCAN_ENTRIES;
+        if collect_files(&directory, MAX_SCAN_DEPTH, &mut files, &mut budget, matcher).is_err() {
             continue;
         }
         files.sort();
@@ -1111,24 +1129,26 @@ fn scan_redist(
                 continue;
             }
             plan.steps.push(Step {
+                value: redist_value(game, &executable, family),
                 executable,
                 arguments,
                 marker: "HKLM\\Software\\Buran\\Redist".to_string(),
-                value: family.to_string(),
                 minimum: 1,
             });
         }
     }
 }
 
-fn collect_files(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> io::Result<()> {
+fn collect_files(directory: &Path, depth: usize, files: &mut Vec<PathBuf>, budget: &mut usize,
+    matcher: fn(&str) -> Option<Vec<String>>) -> io::Result<()> {
     if depth == 0 || files.len() >= MAX_REDIST_FILES {
         return Ok(());
     }
     for entry in fs::read_dir(directory)? {
-        if files.len() >= MAX_REDIST_FILES {
+        if files.len() >= MAX_REDIST_FILES || *budget == 0 {
             return Ok(());
         }
+        *budget -= 1;
         let Ok(entry) = entry else { continue };
         let Ok(file_type) = entry.file_type() else {
             continue;
@@ -1137,8 +1157,8 @@ fn collect_files(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> io
             continue;
         }
         if file_type.is_dir() {
-            collect_files(&entry.path(), depth - 1, files)?;
-        } else if file_type.is_file() {
+            collect_files(&entry.path(), depth - 1, files, budget, matcher)?;
+        } else if file_type.is_file() && matcher(&entry.file_name().to_string_lossy().to_ascii_lowercase()).is_some() {
             files.push(entry.path());
         }
     }
@@ -1381,7 +1401,7 @@ mod tests {
         );
         assert_eq!(
             setup.marker,
-            "HKLM\\Software\\Valve\\Steam\\Apps\\10\\Redist\\Redist"
+            "HKLM\\Software\\Valve\\Steam\\Apps\\10\\Redist"
         );
         assert_eq!(setup.value, "Redist");
         assert!(
@@ -1390,8 +1410,8 @@ mod tests {
                 .all(|step| !step.value.contains("Uninstall"))
         );
         // The conventional scan adds the redistributables that no script mentions.
-        assert!(plan.steps.iter().any(|step| step.value == "openal"));
-        assert!(plan.steps.iter().any(|step| step.value == "vcredist"));
+        assert!(plan.steps.iter().any(|step| step.value.starts_with("openal-")));
+        assert!(plan.steps.iter().any(|step| step.value.starts_with("vcredist-")));
         assert_eq!(plan.registry.len(), 2);
         let install = plan
             .registry
@@ -1415,6 +1435,7 @@ mod tests {
     #[test]
     fn skips_installers_outside_the_install() {
         let root = scratch("outside");
+        fs::write(root.join("setup.exe"), b"1").unwrap();
         fs::write(
             root.join("installscript.vdf"),
             r#"
@@ -1435,13 +1456,62 @@ mod tests {
             "Process 1" "A:\\setup.exe"
             "Command 1" "https://example.test/setup"
         }
+        "Local"
+        {
+            "Process 1" "A:\\setup.exe"
+            "Command 1" "/quiet"
+            "Requirement_OS" { "OSType" "Windows 10" }
+        }
     }
 }
 "#,
         )
         .unwrap();
         let plan = resolve(&root, "english", 64, &[]).unwrap();
-        assert!(plan.steps.is_empty(), "{:?}", plan.steps);
+        assert_eq!(plan.steps.len(), 1, "{:?}", plan.steps);
+        assert_eq!(plan.steps[0].arguments, ["/quiet"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preserves_distinct_invocations_and_script_locations() {
+        let root = scratch("invocations");
+        fs::write(root.join("setup.exe"), b"1").unwrap();
+        let script = r#""InstallScript" { "Run Process" {
+            "Feature A" { "Process 1" "A:/setup.exe" "Command 1" "FEATURE=A" }
+            "Feature A" { "Process 1" "A:/setup.exe" "Command 1" "FEATURE=A" }
+            "Feature B" { "Process 1" "A:/setup.exe" "Command 1" "FEATURE=B" }
+        } }"#;
+        for path in ["a", "b"] {
+            fs::create_dir(root.join(path)).unwrap();
+            fs::write(root.join(path).join("installscript.vdf"), script).unwrap();
+        }
+        let plan = resolve(&root, "english", 64, &[]).unwrap();
+        assert_eq!(plan.steps.len(), 4);
+        assert_eq!(plan.steps.iter().map(|step| &step.marker).collect::<HashSet<_>>().len(), 4);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preserves_bare_registry_keys_and_rejects_unsupported_hives() {
+        assert_eq!(hive_key("Software\\Test").as_deref(), Some("HKLM\\Software\\Test"));
+        assert_eq!(hive_key("hkey_current_user\\Software\\Test").as_deref(), Some("HKCU\\Software\\Test"));
+        assert_eq!(hive_key("HKCR\\Test"), None);
+        assert_eq!(hive_key("HKEY_USERS\\Test"), None);
+    }
+
+    #[test]
+    fn unrelated_files_do_not_fill_the_installer_budget() {
+        let root = scratch("redist-budget");
+        let dir = root.join("redist");
+        fs::create_dir(&dir).unwrap();
+        for index in 0..MAX_REDIST_FILES + 1 {
+            fs::write(dir.join(format!("unrelated-{index}.txt")), []).unwrap();
+        }
+        fs::write(dir.join("oalinst.exe"), b"1").unwrap();
+        let plan = resolve(&root, "english", 64, &[]).unwrap();
+        assert_eq!(plan.steps.len(), 1);
+        assert!(plan.steps[0].executable.ends_with("redist/oalinst.exe"));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1559,7 +1629,7 @@ mod tests {
         write(&plan, &mut output).unwrap();
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            "S\t/games/x/redist/setup.exe\tHKLM\\Software\\X\tSetup\t1\t1\t/S\nR\tHKLM\\Software\\X\tValue\tREG_SZ\t1\n"
+            "S\t/games/x/redist/setup.exe\tHKLM\\Software\\X\tSetup\t1\t1\t/S\nR\tHKLM\\Software\\X\tValue\tREG_SZ\t1\nEND\n"
         );
     }
 }

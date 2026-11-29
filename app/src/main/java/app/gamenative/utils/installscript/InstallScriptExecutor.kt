@@ -245,7 +245,10 @@ object InstallScriptExecutor {
     internal fun matchesOS(requirement: OSRequirement?, is64Bit: Boolean): Boolean {
         if (requirement == null) return true
         if (requirement.is64BitWindows != null && requirement.is64BitWindows != is64Bit) return false
-        if (requirement.osType != null && requirement.osType != CLAIMED_OS_TYPE) return false
+        val osType = requirement.osType?.trim()
+        if (osType != null && osType != CLAIMED_OS_TYPE && !osType.equals("Windows $CLAIMED_OS_TYPE", ignoreCase = true)) {
+            return false
+        }
         return true
     }
 

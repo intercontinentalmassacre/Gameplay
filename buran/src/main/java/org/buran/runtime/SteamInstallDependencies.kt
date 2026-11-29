@@ -1,7 +1,9 @@
 package org.buran.runtime
 
 import android.content.Context
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 internal class SteamInstallDependencies private constructor(
     private val steps: List<Step>,
@@ -126,16 +128,46 @@ internal class SteamInstallDependencies private constructor(
             ) gameDirectory + value.drop(2).replace('/', '\\') else value
 
         /** Derives the plan from the installed files through the Buran native helper. */
-        fun resolve(context: Context, game: File, bits: Int, scripts: List<String>): SteamInstallDependencies? {
+        fun resolve(context: Context, game: File, bits: Int, scripts: List<String>, language: String?): SteamInstallDependencies? {
             val binary = File(context.applicationInfo.nativeLibraryDir, "libburan.so")
             if (!binary.isFile) return null
             val text = try {
-                // shortcut: Buran has no Wine locale setting, so scripts keep their English defaults.
-                val process = ProcessBuilder(
-                    listOf(binary.path, "game-dependencies", game.path, "english", bits.toString()) + scripts,
-                ).redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().use { reader -> reader.readText() }
-                if (process.waitFor() == 0 && output.length <= MAX_PLAN_BYTES) output else null
+                val output = File.createTempFile("steam-plan-", ".txt", context.cacheDir)
+                try {
+                    if (Thread.interrupted()) throw InterruptedException()
+                    val process = ProcessBuilder(
+                        listOf(binary.path, "game-dependencies", game.path,
+                            language?.takeUnless(String::isBlank) ?: "english", bits.toString()) + scripts,
+                    ).redirectOutput(output).redirectError(File("/dev/null")).start()
+                    try {
+                        // A file lets Stop/Restart interrupt the timed wait even if the helper stops writing.
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                        while (!process.waitFor(25, TimeUnit.MILLISECONDS)) {
+                            if (output.length() > MAX_PLAN_BYTES || System.nanoTime() - deadline >= 0) return null
+                        }
+                        if (process.exitValue() != 0 || output.length() > MAX_PLAN_BYTES) return null
+                        val bytes = output.inputStream().use { input ->
+                            val buffer = ByteArray(8192)
+                            val data = ByteArrayOutputStream()
+                            while (data.size() <= MAX_PLAN_BYTES) {
+                                val count = input.read(buffer, 0, minOf(buffer.size, MAX_PLAN_BYTES + 1 - data.size()))
+                                if (count < 0) break
+                                data.write(buffer, 0, count)
+                            }
+                            data.toByteArray()
+                        }
+                        if (bytes.size > MAX_PLAN_BYTES) return null
+                        val plan = bytes.decodeToString(throwOnInvalidSequence = true)
+                        if (!plan.endsWith("END\n")) return null
+                        plan.removeSuffix("END\n")
+                    } finally {
+                        if (process.isAlive) process.destroyForcibly()
+                    }
+                } finally {
+                    output.delete()
+                }
+            } catch (error: InterruptedException) {
+                throw error
             } catch (error: Exception) {
                 android.util.Log.w("BuranDeps", "Could not resolve game dependencies", error)
                 null
