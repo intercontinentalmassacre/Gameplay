@@ -83,8 +83,13 @@ class BnlXwaylandAndroidTest {
             val runner = File(context.applicationInfo.nativeLibraryDir, "libburan.so")
             val root = File(command.last()).parentFile!!.parentFile!!.parentFile!!
             val argv = listOf(runner.path, "bnl-xwayland", session.path, command.first(), root.path)
+            val arguments = InstrumentationRegistry.getArguments()
+            val extra = arguments.getString("bnlXwaylandExtra")
+            val second = arguments.getString("bnlXwaylandSecond")
             val child = ProcessBuilder(argv).directory(session).apply {
                 environment().clear()
+                if (extra != null) environment()["BNL_XWAYLAND_EXTRA"] = extra
+                if (second == "true") environment()["BNL_XWAYLAND_SECOND"] = "1"
                 redirectOutput(stdout)
                 redirectError(stderr)
             }.start()

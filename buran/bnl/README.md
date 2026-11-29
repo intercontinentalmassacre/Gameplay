@@ -441,8 +441,17 @@ in a helper thread, or make `connect()` fail fast instead of queueing, so
 handshake succeeds, `-e bnlX11Client true` turns the probe into an assertion.
 
 Dropping wlroots' `-wm <fd>` argument was tried as a cheaper explanation and changed
-nothing, so the launcher forwards it again. The next experiment is to reproduce the
-stall outside Gamescope: run the standalone `bnl-xwayland` diagnostic with the same
+nothing, so the launcher forwards it again. The standalone `bnl-xwayland` diagnostic
+now accepts `BNL_XWAYLAND_EXTRA` (comma separated, dashes optional) and
+`BNL_XWAYLAND_SECOND=1` to add a second `-listenfd`, and instrumented runs on the device
+show that neither `-core` nor `-terminate` nor a second listener stops Xwayland from
+serving X11. The remaining difference is that under Gamescope, Xwayland is a Wayland
+client of the same process whose event loop calls `XOpenDisplay` from the ready
+callback, so the plausible cause is that the callback blocks the loop Xwayland still
+needs. The next step is to timestamp the ready callback against listener availability
+and then try a pre-warmed display connection: a helper thread performs
+`XOpenDisplay` while the loop is free and the shim returns the cached display from the
+callback.
 argument set (two `-listenfd`s, `-core`, `-terminate`) and bisect until it stops
 accepting. That keeps the debugging loop short and does not depend on Gamescope.'s
 timing.

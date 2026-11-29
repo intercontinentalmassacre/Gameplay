@@ -34,6 +34,26 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
             "Xwayland requires absolute paths and a private session directory",
         ));
     }
+    // Device diagnostics: reproduce wlroots-style arguments outside Gamescope.
+    // Tokens are comma separated, and a token without a leading dash gets one
+    // so device instrumentation arguments never start with '-'.
+    let extra: Vec<String> = std::env::var("BNL_XWAYLAND_EXTRA")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|token| !token.is_empty())
+        .map(|token| {
+            if token.starts_with('-') {
+                token.to_string()
+            } else {
+                format!("-{token}")
+            }
+        })
+        .collect();
+    let second_listener = std::env::var("BNL_XWAYLAND_SECOND")
+        .ok()
+        .filter(|value| value == "1")
+        .map(|_| UnixListener::bind(session.join("x11b.sock")))
+        .transpose()?;
     let binary = stage_xwayland(session, loader, runtime)?;
     let socket = session.join("x11.sock");
     let listener = UnixListener::bind(&socket)?;
@@ -71,6 +91,19 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
         .arg(session.join("Xauthority"))
         .arg("-xkbdir")
         .arg(runtime.join("usr/share/X11/xkb"));
+    if let Some(listener) = &second_listener {
+        let second_fd = listener.as_raw_fd();
+        // SAFETY: the listener lives until exec and only this descriptor is shared.
+        if unsafe { libc::fcntl(second_fd, libc::F_SETFD, 0) } < 0 {
+            let error = io::Error::last_os_error();
+            let _ = fs::remove_file(&socket);
+            return Err(error);
+        }
+        command.arg("-listenfd").arg(second_fd.to_string());
+    }
+    if !extra.is_empty() {
+        command.args(&extra);
+    }
     let error = command.exec();
     let _ = fs::remove_file(socket);
     Err(error)
