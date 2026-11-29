@@ -455,11 +455,16 @@ experiment (a helper thread opens the display while the loop is free and the shi
 the cached connection to `XOpenDisplay`) was also reverted: it confirms the long delay
 but does not complete the handshake.
 
-The next step is to verify that descriptor inheritance survives the launcher chain: print
-`WAYLAND_SOCKET` and the child fd table, and compare with the standalone `bnl-xwayland`
-diagnostic where the handshake does complete.
-callback, so the plausible cause is that the callback blocks the loop Xwayland still
-needs. The next step is to timestamp the ready callback against listener availability
+Dumping the Xwayland environment does not settle the descriptor question: libwayland
+unsets `WAYLAND_SOCKET` after taking the fd, so its absence in `/proc/<pid>/environ` is
+expected and proves nothing either way. The child fd table confirms the process holds the
+wlroots socketpair ends, so the fd is inherited; what fails is the X11 side, where the
+server accepts a connection and never answers the setup request.
+
+Further progress needs debugging inside the vendored wlroots/Xwayland pair rather than
+from the outside. The cheapest next step is a Gamescope build from source with wlroots
+logging enabled (the release binary ships without those messages), so the readiness
+path can be traced directly. Until then the PRoot graphics path stays the production one.
 and then try a pre-warmed display connection: a helper thread performs
 `XOpenDisplay` while the loop is free and the shim returns the cached display from the
 callback.

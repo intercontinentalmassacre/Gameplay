@@ -206,6 +206,14 @@ class BnlGamescopeSessionAndroidTest {
                 val wchan = pid?.let { runCatching { File("/proc/$it/wchan").readText() }.getOrNull() }
                 if (wchan != null) println("BNLPS   $pid wchan=$wchan")
                 pid?.let { directory ->
+                    val environment = runCatching {
+                        File("/proc/$directory/environ").readBytes()
+                    }.getOrNull()
+                    if (environment != null) {
+                        environment.toString(Charsets.UTF_8).split("\u0000")
+                            .filter { entry -> listOf("WAYLAND_SOCKET", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "BNL_").any { entry.startsWith(it) } }
+                            .forEach { println("BNLPS   env $it") }
+                    }
                     File("/proc/$directory/fd").listFiles()?.sortedBy { it.name }?.forEach { entry ->
                         val target = runCatching { java.nio.file.Files.readSymbolicLink(entry.toPath()) }.getOrNull()
                         if (target != null && (target.toString().contains("socket") ||
