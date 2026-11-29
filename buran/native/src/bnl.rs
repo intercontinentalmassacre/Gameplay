@@ -5,6 +5,7 @@
 //! (Bionic), receives a private Unix socket, and reports every stage back to
 //! this process. No PRoot or other tracer participates.
 
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
