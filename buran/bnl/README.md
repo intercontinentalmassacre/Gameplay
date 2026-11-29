@@ -443,15 +443,21 @@ handshake succeeds, `-e bnlX11Client true` turns the probe into an assertion.
 Two further findings came out of that debugging. Gamescope imports `stat64`/`lstat64`
 rather than plain `stat`, so the shim maps those as well; without it wlroots aborts with
 `Failed to stat /tmp/.X11-unix` and no display is chosen at all. With the mapping in
-place, Xwayland starts and compiles its keymap, but its X11 sockets only begin accepting
-about 20 seconds later, and a client's setup reply still does not arrive inside the probe
-window. A pre-warmed-display experiment (a helper thread opens the display while the loop
-is free and the shim hands the cached connection to `XOpenDisplay`) was tried and
-reverted: it confirms the long delay but does not complete the handshake.
-`BNL_XWAYLAND_SECOND=1` to add a second `-listenfd`, and instrumented runs on the device
-show that neither `-core` nor `-terminate` nor a second listener stops Xwayland from
-serving X11. The remaining difference is that under Gamescope, Xwayland is a Wayland
-client of the same process whose event loop calls `XOpenDisplay` from the ready
+place, Xwayland starts and compiles its keymap.
+
+A 40-second client probe then answers the timing question: the connection is accepted
+immediately, but the setup reply never arrives (the read times out with `EAGAIN`), so
+this is not merely slowness. wlroots hands the compositor to Xwayland through the
+`WAYLAND_SOCKET` descriptor pair rather than `WAYLAND_DISPLAY`; overriding
+`WAYLAND_DISPLAY` was tried and reverted (DroidDeck still logs the Xwayland process
+connecting to the host socket and disconnecting 17 seconds later). A pre-warmed-display
+experiment (a helper thread opens the display while the loop is free and the shim hands
+the cached connection to `XOpenDisplay`) was also reverted: it confirms the long delay
+but does not complete the handshake.
+
+The next step is to verify that descriptor inheritance survives the launcher chain: print
+`WAYLAND_SOCKET` and the child fd table, and compare with the standalone `bnl-xwayland`
+diagnostic where the handshake does complete.
 callback, so the plausible cause is that the callback blocks the loop Xwayland still
 needs. The next step is to timestamp the ready callback against listener availability
 and then try a pre-warmed display connection: a helper thread performs

@@ -123,10 +123,10 @@ class BnlGamescopeSessionAndroidTest {
                     val clientBinary = File(java.io.File(InstrumentationRegistry.getInstrumentation()
                         .targetContext.applicationInfo.nativeLibraryDir), "libbnl_x11_client.so")
                     if (clientBinary.isFile) {
-                        val client = ProcessBuilder(clientBinary.path, "0",
-                            session.resolve("tmp/.X11-unix/X0").path)
+                        val client = ProcessBuilder(clientBinary.path, "0", "",
+                            "40000")
                             .redirectErrorStream(true).redirectOutput(clientLog).start()
-                        val finished = client.waitFor(20, TimeUnit.SECONDS)
+                        val finished = client.waitFor(60, TimeUnit.SECONDS)
                         val clientOutput = clientLog.readText().trim()
                         println("BNL X11 client finished=$finished output=$clientOutput")
                         // Xwayland does not accept X11 clients yet, so this is a

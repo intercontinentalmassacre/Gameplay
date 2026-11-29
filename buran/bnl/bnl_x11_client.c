@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -104,11 +105,12 @@ int main(int argc, char **argv)
 {
     unsigned display = argc > 1 ? (unsigned) strtoul(argv[1], NULL, 10) : 0;
     const char *file_path = argc > 2 && argv[2][0] ? argv[2] : 0;
+    long budget = argc > 3 ? strtol(argv[3], NULL, 10) : 15000;
     long started = milliseconds();
 
     int fd = -1;
     int last_error = 0;
-    while (milliseconds() - started < 15000) {
+    while (milliseconds() - started < budget) {
         fd = file_path ? try_connect_path(file_path, &last_error)
                        : try_connect(display, &last_error);
         if (fd >= 0)
@@ -133,6 +135,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    struct timeval read_timeout = { .tv_sec = 5, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &read_timeout, sizeof(read_timeout));
     unsigned char reply[8];
     ssize_t got = read(fd, reply, sizeof(reply));
     if (got < 8 || reply[0] != 1) {
