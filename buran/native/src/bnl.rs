@@ -17,7 +17,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHILD_EXIT: i32 = 7;
 const TAIL_BYTES: u64 = 8192;
-const XKBCOMP_SHIM: &str = "libbnl_xkbcomp.so";
+/// Xwayland 24.1.13 keeps the keymap compiler directory in these strings.
+const XKB_BIN_DIRECTORY: &[u8] = b"/usr/bin\0";
+const XKB_BIN_PATCH: &[u8] = b"./bnlbin\0";
+const XKB_DATA_DIRECTORY: &[u8] = b"/usr/share/X11/xkb";
 
 /// Diagnostic only: Xwayland inherits one private listener instead of opening /tmp sockets.
 pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()> {
@@ -31,6 +34,7 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
             "Xwayland requires absolute paths and a private session directory",
         ));
     }
+    let binary = stage_xwayland(session, loader, runtime)?;
     let socket = session.join("x11.sock");
     let listener = UnixListener::bind(&socket)?;
     let fd = listener.as_raw_fd();
@@ -52,7 +56,7 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
         .arg("--library-path")
         .arg(env_library_path(session, &runtime.join("usr/lib")))
         .arg("--inhibit-cache")
-        .arg(runtime.join("usr/bin/Xwayland"))
+        .arg(&binary)
         .args([
             ":99",
             "-rootless",
@@ -67,26 +71,61 @@ pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()>
         .arg(session.join("Xauthority"))
         .arg("-xkbdir")
         .arg(runtime.join("usr/share/X11/xkb"));
-    // Xwayland compiles its keymap through a compiled-in xkbcomp path, which has
-    // no /usr/bin on Android. The preload rewrites only that popen() command.
-    if let Some(shim) = loader
-        .parent()
-        .map(|directory| directory.join(XKBCOMP_SHIM))
-        .filter(|path| path.is_file())
-    {
-        command
-            .env("LD_PRELOAD", &shim)
-            .env("BNL_XKBCOMP", xkbcomp_command(loader, session, runtime));
-    }
     let error = command.exec();
     let _ = fs::remove_file(socket);
     Err(error)
 }
 
-/// The command the xkbcomp preload substitutes for Xwayland's compiled-in path.
-pub fn xkbcomp_command(loader: &Path, session: &Path, runtime: &Path) -> String {
+/// Copies Xwayland into the session with a relocatable keymap compiler path.
+///
+/// The compiled-in `XKB_BINDIR` points at `/usr/bin`, which Android does not have.
+/// Replacing it keeps the rest of the 24.1.13 binary untouched while letting a
+/// per-session `xkbcomp` wrapper run the rootfs compiler through our loader.
+fn stage_xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<PathBuf> {
+    let mut bytes = fs::read(runtime.join("usr/bin/Xwayland"))?;
+    if !patch_xkb_bin_directory(&mut bytes) {
+        return Err(invalid(
+            "Xwayland does not expose the expected XKB_BINDIR string",
+        ));
+    }
+    let directory = session.join("bnlbin");
+    fs::create_dir_all(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+    let wrapper = directory.join("xkbcomp");
+    fs::write(&wrapper, xkbcomp_wrapper(loader, session, runtime))?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let binary = session.join("Xwayland");
+    fs::write(&binary, bytes)?;
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
+    Ok(binary)
+}
+
+/// Rewrites the compiled-in `XKB_BINDIR` of a Xwayland image in place.
+pub fn patch_xkb_bin_directory(bytes: &mut [u8]) -> bool {
+    let Some(data) = find_bytes(bytes, XKB_DATA_DIRECTORY) else {
+        return false;
+    };
+    let begin = data.saturating_sub(256);
+    let Some(offset) = (begin..data)
+        .rev()
+        .find(|index| bytes[*index..].starts_with(XKB_BIN_DIRECTORY))
+    else {
+        return false;
+    };
+    bytes[offset..offset + XKB_BIN_PATCH.len()].copy_from_slice(XKB_BIN_PATCH);
+    true
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// The `xkbcomp` wrapper the patched Xwayland runs from its session directory.
+pub fn xkbcomp_wrapper(loader: &Path, session: &Path, runtime: &Path) -> String {
     format!(
-        "\"{}\" --library-path \"{}\" \"{}\"",
+        "#!/system/bin/sh\nexec \"{}\" --library-path \"{}\" \"{}\" \"$@\"\n",
         loader.display(),
         env_library_path(session, &runtime.join("usr/lib")),
         runtime.join("usr/bin/xkbcomp").display(),

@@ -518,16 +518,27 @@ fn describe_reports_the_elf_contract_without_executing() {
 }
 
 #[test]
-fn xkbcomp_command_runs_the_packaged_loader_on_the_rootfs_compiler() {
-    let command = bnl::xkbcomp_command(
+fn xkbcomp_wrapper_runs_the_rootfs_compiler_through_the_loader() {
+    let wrapper = bnl::xkbcomp_wrapper(
         Path::new("/data/app/lib/libbnl_ld.so"),
         Path::new("/data/user/0/app/files/bnl/session"),
         Path::new("/data/user/0/app/files/gamescope-runtime/rootfs"),
     );
-    assert_eq!(
-        command,
-        "\"/data/app/lib/libbnl_ld.so\" --library-path \
-         \"/data/user/0/app/files/bnl/session:/data/user/0/app/files/gamescope-runtime/rootfs/usr/lib\" \
-         \"/data/user/0/app/files/gamescope-runtime/rootfs/usr/bin/xkbcomp\""
-    );
+    assert!(wrapper.starts_with("#!/system/bin/sh\nexec \"/data/app/lib/libbnl_ld.so\""));
+    assert!(wrapper.contains("--library-path"));
+    assert!(wrapper.contains(
+        "/data/user/0/app/files/bnl/session:/data/user/0/app/files/gamescope-runtime/rootfs/usr/lib"
+    ));
+    assert!(wrapper.contains("/data/user/0/app/files/gamescope-runtime/rootfs/usr/bin/xkbcomp"));
+}
+
+#[test]
+fn xkb_bindir_is_patched_to_the_session_wrapper() {
+    let mut image = b"junk /usr/bin\0 pad /usr/share/X11/xkb\0 tail".to_vec();
+    assert!(bnl::patch_xkb_bin_directory(&mut image));
+    assert!(image.windows(8).any(|window| window == b"./bnlbin"));
+    assert!(!image.windows(8).any(|window| window == b"/usr/bin"));
+    assert!(!bnl::patch_xkb_bin_directory(&mut image));
+    let mut without_data = b"/usr/bin\0 no xkb data here".to_vec();
+    assert!(!bnl::patch_xkb_bin_directory(&mut without_data));
 }

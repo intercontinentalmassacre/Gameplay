@@ -56,7 +56,6 @@ environment. Normal `run`/`run-in` replace the runner with `exec`; only the new
 | `libbnl_bionic_probe.so` | Bionic control probe, `PT_INTERP=/system/bin/linker64` |
 | `libbnl_bionic_child.so` | Bionic child |
 | `libbnl_bionic_dso.so` | Bionic control DSO |
-| `libbnl_xkbcomp.so` | glibc preload that redirects Xwayland's `popen()` keymap compiler |
 
 The files are real files in the APK native library directory, not extracted
 code in writable application storage. The loader and libc are packaged under
@@ -344,41 +343,43 @@ a private Wayland socket, requests the software `-shm` path, waits for
 MIT-MAGIC-COOKIE-1 to check the setup reply. The runner uses `exec`, so the
 test owns the Xwayland PID directly and stops it before removing the session.
 
-On AYN Thor the private listener got Xwayland past `Cannot establish any
-listening sockets`, but startup then failed before `-displayfd`:
-`sh: /usr/bin/xkbcomp: inaccessible or not found`, followed by
-`Failed to activate virtual core keyboard: 2`. The build also warns that an
-unprivileged process cannot use `-nolock`. The X11 setup assertion did not run;
-only the `-version` diagnostic passed. Reproduce the startup blocker with:
+On AYN Thor the private listener first stopped at the keymap compiler
+(`sh: /usr/bin/xkbcomp: inaccessible or not found`, then
+`Failed to activate virtual core keyboard: 2`). The session patch described below
+fixed it. Verified on 2026-11-29 (Android 13 / API 33, target SDK 36, ARM64, 4 KiB
+pages): Xwayland compiled its keymap through the session `xkbcomp` wrapper, logged
+`The XKEYBOARD keymap compiler (xkbcomp) reports:` (non-fatal diagnostics from the
+rootfs compiler), reached `-displayfd`, stayed alive, and the X11 setup reply passed;
+instrumentation reported `OK (1 test)`. An unprivileged process still gets the
+`-nolock` warning. Reproduce with:
 
 ```sh
 adb shell am instrument -w -e bnlXwaylandReady true \
   -e class 'app.gamenative.bnl.BnlXwaylandAndroidTest#reachesXwaylandDisplayReadyOnDroidDeck' \
-  app.gameplay.bnlverify.test/androidx.test.runner.AndroidJUnitRunner
+  app.gameplay.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
-
-`-xkbdir` selects the XKB data tree, not the compiled-in helper location.
-The next build change needs a relocatable `xkbcomp` invocation and a writable
-XKB output directory. It must still run as the app UID, without adding global
-filesystem mappings or privileges.
 
 ### xkbcomp reachability
 
-The pinned Xwayland 24.1.13 has no runtime override for the keymap compiler: the
-binary contains the command template `"%s%sxkbcomp" -w %d %s -xkm "%s" -em1 ...`, and
-`XkbBinDirectory` is the configure-time `XKB_BINDIR`, while `-xkbdir` relocates only the
-XKB data tree. The recorded failure (`sh: /usr/bin/xkbcomp: inaccessible or not found`)
-is the Android shell refusing that absolute path.
+The pinned Xwayland 24.1.13 keeps the keymap compiler directory in a compiled-in
+`XKB_BINDIR` string (`/usr/bin`), and only `-xkbdir` is a runtime option. Android has no
+`/usr/bin`, so the recorded failure (`sh: /usr/bin/xkbcomp: inaccessible or not found`)
+cannot be fixed from the environment.
 
-`stage.sh` now packages `libbnl_xkbcomp.so`, a glibc preload that rewrites only that
-`popen()` command to `BNL_XKBCOMP` (the packaged loader plus the rootfs `xkbcomp`) and
-passes every other `popen()` call through. `bnl::xwayland` sets `LD_PRELOAD` and
-`BNL_XKBCOMP` when the shim sits next to the loader, and `XDG_RUNTIME_DIR` already
-points at the session, so Xwayland's `.xkm` output lands in the writable session
-directory. The shim logic is validated on the host (rewrite and pass-through); running
-the private Xwayland session on the device is still pending, so the PRoot graphics path
-remains the production one.
+`bnl::xwayland` therefore copies Xwayland into the session, rewrites that one string to
+`./bnlbin` (the copy is checked: the string must sit next to `/usr/share/X11/xkb`), and
+writes a session `bnlbin/xkbcomp` wrapper that runs the rootfs compiler through the
+packaged loader. Xwayland's `.xkm` output already lands in `XDG_RUNTIME_DIR`, which is
+the session directory. Nothing is rebuilt, no preload is used, and the host tests cover
+both the string patch and the wrapper contents.
 
+The preload route was tried first and rejected: a `libbnl_xkbcomp.so` that overrides
+`popen()` loads into Xwayland, but the server still binds libc's `popen`, so the command
+was never rewritten.
+
+Verified on AYN Thor on 2026-11-29 with the private-session instrumentation test above.
+The PRoot graphics path is still the production one; Gamescope itself is the next
+component to move.
 ### Gamescope migration
 
 Gamescope/Xwayland is the next candidate, but this probe does not close its
