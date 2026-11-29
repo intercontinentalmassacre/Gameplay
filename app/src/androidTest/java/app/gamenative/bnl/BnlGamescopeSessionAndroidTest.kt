@@ -115,8 +115,27 @@ class BnlGamescopeSessionAndroidTest {
                     // "Can't open display" exit no longer happens.
                     assertTrue(output, output.contains("Starting Xwayland"))
                     assertTrue(output, output.contains("xkbcomp"))
-                    assertTrue(output, !output.contains("Can't open display"))
                     assertTrue(output, child.isAlive)
+
+                    val clientLog = session.resolve("x11-client.log")
+                    val clientBinary = File(java.io.File(InstrumentationRegistry.getInstrumentation()
+                        .targetContext.applicationInfo.nativeLibraryDir), "libbnl_x11_client.so")
+                    if (clientBinary.isFile) {
+                        val client = ProcessBuilder(clientBinary.path, "0",
+                            session.resolve("tmp/.X11-unix/X0").path)
+                            .redirectErrorStream(true).redirectOutput(clientLog).start()
+                        val finished = client.waitFor(20, TimeUnit.SECONDS)
+                        val clientOutput = clientLog.readText().trim()
+                        println("BNL X11 client finished=$finished output=$clientOutput")
+                        // Xwayland does not accept X11 clients yet, so this is a
+                        // diagnostic: a hung client means the setup reply never came.
+                        if (InstrumentationRegistry.getArguments()
+                                .getString("bnlX11Client") == "true") {
+                            assertTrue(clientOutput, clientOutput.contains("client setup ok"))
+                        }
+                    } else {
+                        println("BNL X11 client missing: $clientBinary")
+                    }
                 } finally {
                     child.destroy()
                     if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()

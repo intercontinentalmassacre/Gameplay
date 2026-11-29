@@ -414,12 +414,22 @@ running the compositor on `gamescope-0`, starting Xwayland through the launcher,
 
 The session then stopped at gamescope's `CWaylandServer::on_xwayland_ready`, which runs
 `dpy = XOpenDisplay(":0")`; `steamcompmgr.cpp` exits with `xwm: Can't open display`
-when that returns null. An X11 probe showed why: Xwayland reports `-displayfd`
-readiness before it accepts X11 clients, so the single `XOpenDisplay` raced the server
-and returned null. The shim now retries `XOpenDisplay` for a few seconds, and the
-session survives: the compositor, the patched Xwayland and steamcompmgr's X11 context
-all come up, and `BnlGamescopeSessionAndroidTest` asserts the process is alive with no
-`Can't open display` in its log.
+when that returns null.
+
+A second-client probe (`buran/bnl/bnl_x11_client.c`) shows the underlying problem:
+Xwayland starts, falls back in glamor and compiles its keymap, but it never answers an
+X11 connection setup. A client's `connect()` is queued by the wlroots-bound socket and
+then blocks forever on the setup reply, for both the abstract socket and the
+session-mapped `/tmp/.X11-unix/X0`. The shim's `XOpenDisplay` retry removes the
+immediate `exit(1)` only because steamcompmgr now blocks inside that call, so the
+session is *not* usable yet. `BnlGamescopeSessionAndroidTest` therefore asserts only
+what is true (Xwayland started, keymap compiled, Gamescope alive) and prints the client
+probe result; `-e bnlX11Client true` turns the probe into an assertion once it passes.
+
+Next step is understanding why Xwayland never reaches its accept loop under wlroots'
+`-listenfd` pairs: inspect its process state while the session runs (state/wchan) and
+compare the argument set with the standalone `bnl-xwayland` diagnostic, which does
+serve X11 connections.
 
 What is still missing before this can carry a game: screen capture is unavailable
 because `pipewire: pw_loop_new failed` (the runtime rootfs ships `libpipewire` but no
