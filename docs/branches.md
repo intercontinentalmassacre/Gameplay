@@ -44,8 +44,12 @@ git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
 ## Notes
 
 - `main` is force-updated because tags are cut from `working-builds`, whose history is
-  not always linear. Branch protection on `main` must allow the workflow to push;
-  otherwise the run opens a `release/<tag>` pull request instead and says so in the log.
+  not always linear. The workflow moves a local `main` branch, so it pushes a commit;
+  pushing the tag object itself (`git push origin refs/tags/v0.7:refs/heads/main`) is
+  rejected by GitHub because an annotated tag is not a commit ref. Use
+  `git push --force origin v0.7^{commit}:refs/heads/main` or the commit id.
+- If the remote refuses the update, the run pushes a `release/<tag>` branch and opens a
+  pull request with the generated changelog.
 - `nightly` is fast-forward only. If a commit lands on `nightly` directly, the mirror
   run leaves `nightly` untouched and reports it instead of overwriting the commit.
 - Tagged builds are reproduced from the tag, never from a branch tip.
