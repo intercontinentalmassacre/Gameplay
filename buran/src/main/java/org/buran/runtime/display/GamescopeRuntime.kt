@@ -18,7 +18,8 @@ internal object GamescopeRuntime {
 
     private fun log(context: Context) = context.buranFilesDir.resolve("gamescope-runtime.txt")
 
-    fun start(context: Context, waylandDir: File, displayName: String, sharedPixmaps: Boolean = false): Process {
+    fun start(context: Context, waylandDir: File, displayName: String, sharedPixmaps: Boolean = false,
+              guestSize: GuestScreenSize = GuestScreenSize.DEFAULT): Process {
         require(Regex("wayland-[0-9]+").matches(displayName)) { "Некорректное имя Wayland-сокета" }
         val rootfs = GamescopeGuestInstall.rootfs(context)
         check(waylandDir.resolve(displayName).exists()) { "Wayland-сокет Android не готов" }
@@ -65,7 +66,7 @@ internal object GamescopeRuntime {
             command.addAll(listOf("/usr/bin/env", "-u", "LD_LIBRARY_PATH", "-u", "DISPLAY"))
             command.addAll(guestEnv.map { (key, value) -> "$key=$value" })
             command.addAll(listOf("/usr/local/bin/gamescope", "--backend", "wayland", "--expose-wayland",
-                "-f", "-W", "1280", "-H", "720", "-w", "1280", "-h", "720", "--",
+                "-f", "-W", "1280", "-H", "720", "-w", guestSize.width.toString(), "-h", guestSize.height.toString(), "--",
                 "/bin/sh", "-c", "while IFS= read -r line; do :; done"))
             val process = ProcessBuilder(command).apply {
                 environment().remove("LD_PRELOAD")

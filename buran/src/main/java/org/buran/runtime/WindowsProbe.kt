@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.display.GuestScreenSize
 import android.content.Context
 import android.system.Os
 import java.io.File
@@ -90,7 +91,8 @@ internal object WindowsProbe {
         val helper = desktopExit?.let { "Z:" + installExitHelper(context).path.replace('/', '\\') }
         val probe = "buran-window.exe".takeIf { game == null && !desktop }
         val executable = game?.let { "G:\\" + it.exe.replace('/', '\\') } ?: probe?.let { "C:\\$it" }
-        val command = if (desktop) wineDesktopCommand(executable, gameArguments, helper)
+        val command = if (desktop) wineDesktopCommand(executable, gameArguments, helper,
+            display[GuestScreenSize.DISPLAY_KEY])
             else listOfNotNull(helper, checkNotNull(executable)) + gameArguments
         val environment = if (desktopExit == null) display
             else display + ("BURAN_DESKTOP_EXIT" to ("Z:" + desktopExit.path.replace('/', '\\')))

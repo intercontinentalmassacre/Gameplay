@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -35,6 +36,7 @@ _Static_assert(sizeof(struct gameplay_pad) == 44, "Gameplay used bytes");
 
 static struct gameplay_pad *shared;
 static int local_writer;
+static int directinput_generic;
 static SDL_Joystick *joystick;
 static SDL_JoystickID instance = -1;
 
@@ -78,11 +80,13 @@ static void apply_state(int connected, const struct pad_state *state)
     if (!joystick) {
         SDL_VirtualJoystickDesc description = {
             .version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION,
-            .type = SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+            .type = directinput_generic ? SDL_JOYSTICK_TYPE_UNKNOWN : SDL_JOYSTICK_TYPE_GAMECONTROLLER,
             .naxes = 6, .nbuttons = 15, .nhats = 1,
-            .vendor_id = 0x045e, .product_id = 0x028e,
-            .button_mask = 0x7fff, .axis_mask = 0x3f,
-            .name = "Xbox 360 Controller",
+            .vendor_id = directinput_generic ? 0 : 0x045e,
+            .product_id = directinput_generic ? 0 : 0x028e,
+            .button_mask = directinput_generic ? 0 : 0x7fff,
+            .axis_mask = directinput_generic ? 0 : 0x3f,
+            .name = directinput_generic ? "Buran DirectInput Joystick" : "Xbox 360 Controller",
             .Rumble = local_writer ? rumble : NULL,
         };
         int index = p_SDL_JoystickAttachVirtualEx(&description);
@@ -133,6 +137,8 @@ static void *start_pad(void *unused)
     const char *path = getenv("BURAN_GAMEPAD_SHM");
     if (!path || !*path) return NULL;
     local_writer = getenv("BURAN_GAMEPAD_LOCAL") != NULL;
+    const char *mode = getenv("BURAN_GAMEPAD_MODE");
+    directinput_generic = mode && strcmp(mode, "generic") == 0;
 
     int fd = open(path, (local_writer ? O_RDWR : O_RDONLY) | O_CLOEXEC);
     if (fd == -1) return NULL;

@@ -300,4 +300,21 @@ object ManifestComponentHelper {
             normalized.equals(entry.id, ignoreCase = true) || normalized.equals(entry.name, ignoreCase = true)
         }
     }
+
+    internal fun selectedDxvkVersion(wrapper: String, configVersion: String): String? = when {
+        wrapper.equals("dxvk", ignoreCase = true) -> configVersion.trim()
+        wrapper.startsWith("dxvk-", ignoreCase = true) -> wrapper.drop(5).trim()
+        else -> null
+    }
+
+    internal fun findDxvkManifestEntry(version: String, entries: List<ManifestEntry>): ManifestEntry? =
+        findManifestEntryForVersion(version, entries) ?: entries.singleOrNull { entry ->
+            entry.url.substringBefore('?').endsWith(".wcp", ignoreCase = true) &&
+                matchesWcpVersionName(entry.id, version)
+        }
+
+    // WCP IDs include versionCode; a container can store just the profile's versionName.
+    internal fun matchesWcpVersionName(id: String, version: String): Boolean =
+        id.substringAfterLast('-', "").toIntOrNull() != null &&
+            id.substringBeforeLast('-').equals(version.trim(), ignoreCase = true)
 }

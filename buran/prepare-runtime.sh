@@ -37,6 +37,7 @@ done
     -o "$abi/libburan_present.so"
 "$clang" -shared -fPIC -O2 -Wl,-z,max-page-size=16384,-soname,libvulkan.so.1 \
     native/src/turnip-bridge.c -ldl -llog -o "$abi/libburan_vulkan_bridge.so"
+bash bnl/stage.sh "$output" "$ndk"
 python3 box/stage.py "$output"
 bash box/wine-stage.sh "$output"
 bash dxvk/stage.sh "$output"

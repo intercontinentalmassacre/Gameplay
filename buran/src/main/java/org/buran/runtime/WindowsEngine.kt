@@ -3,6 +3,7 @@ package org.buran.runtime
 import android.content.Context
 import android.os.Build
 import java.io.File
+import org.buran.runtime.display.GuestScreenSize
 
 internal enum class WindowsEngine(val title: String, val bits: Int) {
     FEX("FEXCore · Windows x86-64", 64),
@@ -26,6 +27,8 @@ internal enum class WindowsEngine(val title: String, val bits: Int) {
         containerState: File? = null,
         cpu: BuranCpuSelection = BuranCpuSelection(),
         installedDxvk: DxvkComponents.Installed? = null,
+        dxvkEnvironment: Map<String, String> = emptyMap(),
+        fossilize: Boolean = false,
         dependencies: SteamInstallDependencies? = null,
         dependencyProgress: File? = null,
         onDependencyInstalling: () -> Unit = {},
@@ -43,7 +46,8 @@ internal enum class WindowsEngine(val title: String, val bits: Int) {
         } else {
             BoxRuntime.startWindow(context, bits, display, launchGame, desktop, requiresMono, dxvk, gameArguments,
                 external, desktopExit, containerState, box64Package = cpu.box64, installedDxvk = installedDxvk,
-                dependencies = dependencies, dependencyProgress = dependencyProgress)
+                dependencies = dependencies, dependencyProgress = dependencyProgress, dxvkEnvironment = dxvkEnvironment,
+                fossilize = fossilize)
         }
     }
 
@@ -67,6 +71,8 @@ internal fun validateGameArguments(arguments: List<String>, hasGame: Boolean) {
     require(arguments.none { '\u0000' in it }) { "Аргументы игры не могут содержать NUL" }
 }
 
-internal fun wineDesktopCommand(executable: String?, arguments: List<String>, helper: String? = null) =
+internal fun wineDesktopCommand(executable: String?, arguments: List<String>, helper: String? = null,
+                                guestSize: String? = null) =
     // Wine quotes argv for Explorer, which forwards the command line after /desktop to CreateProcessW.
-    listOfNotNull("explorer.exe", "/desktop=shell,1280x720", helper, executable ?: "winefile.exe") + arguments
+    listOfNotNull("explorer.exe", "/desktop=shell,${GuestScreenSize.parse(guestSize)}",
+        helper, executable ?: "winefile.exe") + arguments

@@ -36,6 +36,11 @@ internal object BuranSteamAuth {
     class Cancelled : Exception()
     private class AuthFailure(message: String) : IllegalStateException(message)
 
+    fun fromGameplay(accountId: Long, token: String): Authorization? = token.takeIf(String::isNotBlank)?.let {
+        // Keep Steam host data stable across token refreshes, separate from QR sessions.
+        Authorization(UUID.nameUUIDFromBytes("gameplay:$accountId".encodeToByteArray()), it)
+    }
+
     suspend fun authorize(context: Context, accountId: Long, accountName: String): Authorization {
         val preferences = store(context)
         preferences.getString(accountId.toString(), null)?.let { value ->

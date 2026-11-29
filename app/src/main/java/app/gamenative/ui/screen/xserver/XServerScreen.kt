@@ -6356,7 +6356,7 @@ private fun extractSteamFiles(
             }
         }
 
-        val steamclientDllsArchive = File(imageFs.getFilesDir(), "steamclient-dlls-20260619.tzst")
+        val steamclientDllsArchive = File(imageFs.getFilesDir(), BionicSteamAssetsDependency.STEAMCLIENT_DLLS_ARCHIVE)
         if (steamclientDllsArchive.exists()) {
             Timber.i("Extracting steamclient-dlls.tzst (genuine Valve steamclient.dll for SteamStub)")
             TarCompressorUtils.extract(

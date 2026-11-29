@@ -68,7 +68,7 @@ internal object BuranInstalledProton {
             .take(16).joinToString("") { "%02x".format(it) }
         val prefix = context.filesDir.resolve("buran-installed-proton/$key/.wine")
         preparePrefix(context, wine, version, prefix, intent)
-        configureBuranWineDesktop(prefix, intent.getBooleanExtra("wineDesktop", false))
+        configureBuranWineDesktop(prefix, intent.getBooleanExtra("wineDesktop", false), intent.getStringExtra(BURAN_SCREEN_SIZE))
         linkSteamSaves(prefix, intent)
         if (intent.getIntExtra("steamAppId", 0) > 0) BuranPhysXDependencies.reuse(container, prefix)
         BuranGraphicsPackages.attachInstalledProtonFallback(context, intent)

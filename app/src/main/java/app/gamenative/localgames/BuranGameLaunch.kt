@@ -104,6 +104,7 @@ internal object BuranGameLaunch {
         val permitsArm64Ec = BuranInstalledProton.configuredVersion(container) != null
         if (ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM) {
             return steamPlayIntent(context, appId, container, permitsArm64Ec, explicitClient, steamOnlineAllowed)?.apply {
+                putExtra(BURAN_SCREEN_SIZE, buranScreenSize(container?.screenSize))
                 putExtra("wineDesktop", wineDesktop(context, appId))
                 putFramegenMultiplier(context, appId)
             }
@@ -139,6 +140,7 @@ internal object BuranGameLaunch {
             ItchArgCodec.decode(container.getExtra(LocalContainerLaunch.EXTRA_LAUNCH_ARGS))
         } else emptyList()
         return playIntent(context, appId, files, folder.name, args, permitsArm64Ec)?.apply {
+            putExtra(BURAN_SCREEN_SIZE, buranScreenSize(container?.screenSize))
             putExtra("wineDesktop", wineDesktop(context, appId))
             putFramegenMultiplier(context, appId)
         }

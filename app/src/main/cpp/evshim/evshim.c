@@ -314,16 +314,18 @@ static bool try_read_state(struct gamepad_io *s, uint32_t *last_seq, struct game
 
 static int attach_vjoy(int idx)
 {
+    const char *mode = getenv("BURAN_GAMEPAD_MODE");
+    bool generic = mode && strcmp(mode, "generic") == 0;
     SDL_VirtualJoystickDesc d = {0};
     d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
-    d.type    = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+    d.type    = generic ? SDL_JOYSTICK_TYPE_UNKNOWN : SDL_JOYSTICK_TYPE_GAMECONTROLLER;
     d.naxes   = 6; d.nbuttons = 15; d.nhats = 1;
     d.Rumble  = &OnRumble;  d.userdata = (void*)(intptr_t)idx;
-    d.vendor_id = 0x045E;  // Microsoft
-    d.product_id = 0x028E; // Xbox 360 Controller
-    d.button_mask = 0xFFFF;
-    d.axis_mask = 0x3F;
-    d.name = "Xbox 360 Controller";
+    d.vendor_id = generic ? 0 : 0x045E;
+    d.product_id = generic ? 0 : 0x028E;
+    d.button_mask = generic ? 0 : 0xFFFF;
+    d.axis_mask = generic ? 0 : 0x3F;
+    d.name = generic ? "Buran DirectInput Joystick" : "Xbox 360 Controller";
 
     vjoy_ids[idx] = p_SDL_JoystickAttachVirtualEx(&d);
     if (vjoy_ids[idx] < 0) {

@@ -42,7 +42,7 @@ internal object BuranGraphicsPackages {
             val dxvkConfig = DXVKHelper.parseConfig(container.dxWrapperConfig)
             val version = dxvkConfig.get("version").orEmpty()
             val contents = ContentsManager(context).apply { syncContents() }
-            val selectedVersion = wrapper.substringAfter('-', version).trim()
+            val selectedVersion = ManifestComponentHelper.selectedDxvkVersion(wrapper, version).orEmpty()
             val selected = contents.getProfileByEntryName("DXVK-$selectedVersion")
                 ?: contents.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_DXVK).orEmpty().firstOrNull {
                     it.verName.equals(selectedVersion, ignoreCase = true)

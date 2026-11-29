@@ -33,6 +33,7 @@ import org.buran.runtime.display.StandaloneMouse
 import org.buran.runtime.display.GamescopeHostView
 import org.buran.runtime.display.GamescopeRuntime
 import org.buran.runtime.display.GamescopePresentFrames
+import org.buran.runtime.display.GuestScreenSize
 import org.buran.runtime.hud.GamescopePerformanceHud
 import org.buran.runtime.hud.PerformanceHudConfig
 import java.io.DataInputStream
@@ -245,8 +246,9 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     if (closing || stopRequested || hostFailure != null) return@thread
                     runOnUiThread { if (!closing) status.stage("Подготовка экрана Gamescope…") }
                 }
+                val guestSize = GuestScreenSize.parse(intent.getStringExtra(GuestScreenSize.EXTRA))
                 val process = GamescopeRuntime.start(applicationContext, view.runtimeDirectory, view.displayName,
-                    sharedPixmaps = bionicSteam != null && game != null)
+                    sharedPixmaps = bionicSteam != null && game != null, guestSize = guestSize)
                 compositor = process
                 if (closing || stopRequested || hostFailure != null) return@thread
                 val x11 = GamescopeRuntime.awaitX11(
@@ -261,7 +263,13 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     File(x11.getValue("XAUTHORITY")).parentFile!!.resolve("audio.pcm")
                 } else null
                 val display = x11.toMutableMap()
-                display.putAll(BuranControllerInput.sdlEnvironment(intent.getBundleExtra(BuranControllerInput.EXTRA)?.getString("api")))
+                display[GuestScreenSize.DISPLAY_KEY] = guestSize.toString()
+                val input = intent.getBundleExtra(BuranControllerInput.EXTRA)
+                val controllerApi = input?.getString("api")
+                display.putAll(BuranControllerInput.sdlEnvironment(controllerApi))
+                BuranControllerInput.controllerMode(controllerApi, input?.getInt("dinputMapper") ?: 0)?.let {
+                    display["BURAN_GAMEPAD_MODE"] = it
+                }
                 if (audioSocket != null) display["BURAN_AUDIO_SOCKET"] = audioSocket.path
                 if (game != null && gameDxvk && engine == WindowsEngine.BOX64) {
                     mangoHud = MangoHudOverlay(companionSessionId)
@@ -334,6 +342,10 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                         installedDxvk = if (gameDxvk) {
                             DxvkComponents.resolve(applicationContext, intent.getBundleExtra(DxvkComponents.EXTRA))
                         } else null,
+                        dxvkEnvironment = if (gameDxvk) {
+                            DxvkComponents.environment(intent.getBundleExtra(DxvkComponents.EXTRA))
+                        } else emptyMap(),
+                        fossilize = gameDxvk && intent.getBundleExtra(DxvkComponents.EXTRA)?.getBoolean("fossilizeEnabled") == true,
                         dependencies = dependencies,
                         dependencyProgress = dependencyProgress,
                         onDependencyInstalling = ::showDependencyInput,

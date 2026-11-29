@@ -179,10 +179,7 @@ internal class BionicSteamRuntime private constructor(
             val driverEnvironment = TurnipDrivers.bionicEnvironment(context, graphics, systemFallback = true,
                 hasNativeDxvk = dxvkFiles.isNotEmpty())
             val dxvkEnvironment = if (dxvkFiles.isEmpty()) emptyMap() else {
-                val settings = graphics?.getBundle("dxvkEnvironment")
-                settings?.keySet()?.mapNotNull { name ->
-                    settings.getString(name)?.let { name to it }
-                }.orEmpty().toMap() + BionicShaderCaches.dxvkStateCache(
+                DxvkComponents.environment(graphics) + BionicShaderCaches.dxvkStateCache(
                     context.buranFilesDir, request.game.id, graphics?.getString("dxvkVersion").orEmpty(), request.game.bits,
                 )
             }
@@ -262,7 +259,7 @@ internal class BionicSteamRuntime private constructor(
             "EVSHIM_WINE" to "1",
             "EVSHIM_MAX_PLAYERS" to "1",
             "LD_PRELOAD" to listOfNotNull(environment["LD_PRELOAD"], library.path).joinToString(":"),
-        )
+        ) + display.filterKeys { it == "BURAN_GAMEPAD_MODE" }
     }
 
     private fun stopServer(env: Map<String, String>) {

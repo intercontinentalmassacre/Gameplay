@@ -2,6 +2,15 @@
 
 Gameplay includes Buran in the modern ARM64 variants. The module contains its own sources and build inputs. The legacy variants build without it.
 
+Box64 uses a Linux ARM64 glibc Fossilize layer and replayer, not the Android
+Bionic libraries. To rebuild the packaged Box64 payload, run
+`bash tools/build-box-fossilize.sh` from the repository root with CMake, Ninja,
+and an AArch64 Linux cross toolchain. Box64 captures and replays into its own
+per-game state. If the glibc payload is absent, Fossilize is skipped and the
+game still launches. The packaged `box-gamepad` bridge is built from
+`gamescope/runtime-gamepad.c` using the same compiler and sysroot as
+`gamescope/runtime-stage.sh`; it also enables the mapper with cached rootfs images.
+
 ## Clean Linux build
 
 Use Linux x86-64, JDK 17, Android SDK 36, NDK 27.3.13750724 and Rustup. The toolchain file selects Rust 1.89.0 and the Android ARM64 target. Install the archive tools on Debian or Ubuntu before the first build.
@@ -24,6 +33,13 @@ application ID. The guest binaries target Debian 12 (glibc 2.36). To update the
 ports, import the matching `gameplay-ports` output from the native component build.
 
 The public Gameplay build leaves out Framegen Free.
+
+## BNL stage 1
+
+The native loader experiment is described in [bnl/README.md](bnl/README.md). It
+runs the Bionic control probe and a separate glibc ARM64 probe from **Settings →
+System → Debug → Buran Native Loader**. It is an explicit diagnostic, not part of
+the normal game launch path, and it has no PRoot fallback.
 
 ## Using an existing runtime
 

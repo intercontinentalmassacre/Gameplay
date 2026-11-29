@@ -3,6 +3,13 @@ package org.buran.runtime
 internal object BuranControllerInput {
     const val EXTRA = "buran.controllerInput"
 
+    fun controllerMode(api: String?, mapper: Int): String? = when {
+        api != "DINPUT" -> null
+        mapper == 1 -> "generic"
+        mapper == 2 -> "xinput"
+        else -> null
+    }
+
     fun sdlEnvironment(api: String?): Map<String, String> {
         if (api == null) return emptyMap()
         val (xinput, directInput) = when (api) {

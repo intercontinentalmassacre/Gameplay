@@ -14,6 +14,15 @@ internal object DxvkComponents {
     const val EXTRA = "buranGraphics"
     private val names = setOf("d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll")
     private val required = setOf("d3d11.dll", "dxgi.dll")
+    private val settings = setOf("DXVK_ASYNC", "DXVK_GPLASYNCCACHE", "DXVK_STATE_CACHE", "DXVK_CONFIG",
+        "DXVK_FEATURE_LEVEL", "DXVK_FRAME_RATE")
+
+    fun environment(graphics: Bundle?): Map<String, String> {
+        val bundle = graphics?.getBundle("dxvkEnvironment") ?: return emptyMap()
+        return settings.mapNotNull { name ->
+            bundle.getString(name)?.takeUnless { '\u0000' in it }?.let { name to it }
+        }.toMap()
+    }
 
     class Installed internal constructor(internal val x64: Map<String, File>, internal val x86: Map<String, File>) {
         fun files(bits: Int): Map<String, File> =

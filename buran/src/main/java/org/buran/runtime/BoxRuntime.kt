@@ -9,6 +9,7 @@ import android.system.OsConstants
 import android.util.Log
 import org.buran.runtime.display.GamescopeGuestInstall
 import org.buran.runtime.display.GamescopeRuntime
+import org.buran.runtime.display.GuestScreenSize
 import java.io.File
 import java.io.DataInputStream
 import java.nio.file.Files
@@ -76,6 +77,8 @@ internal object BoxRuntime {
         box64Package: File? = null,
         dependencies: SteamInstallDependencies? = null,
         dependencyProgress: File? = null,
+        dxvkEnvironment: Map<String, String> = emptyMap(),
+        fossilize: Boolean = false,
     ): Process {
         val state = containerState ?: game?.let {
             val engine = if (bits == 64) WindowsEngine.BOX64 else WindowsEngine.BOX86
@@ -92,7 +95,7 @@ internal object BoxRuntime {
             context.buranFilesDir.resolve("$log-stdout.txt"), context.buranFilesDir.resolve("$log-stderr.txt"), game, desktop,
             dxvk = dxvk, monoMsi = monoMsi, external = external, desktopExit = desktopExit, containerState = state,
             installedDxvk = installedDxvk, box64Package = box64Package, dependencies = dependencies,
-            dependencyProgress = dependencyProgress)
+            dependencyProgress = dependencyProgress, dxvkEnvironment = dxvkEnvironment, fossilize = fossilize)
     }
 
     fun runMono(context: Context): String {
@@ -327,6 +330,8 @@ internal object BoxRuntime {
         box64Package: File? = null,
         dependencies: SteamInstallDependencies? = null,
         dependencyProgress: File? = null,
+        dxvkEnvironment: Map<String, String> = emptyMap(),
+        fossilize: Boolean = false,
     ): Process {
         require(bits == 32 || bits == 64)
         if (dxvk) {
@@ -394,7 +399,7 @@ internal object BoxRuntime {
             "Z:" + "$GUEST_HOME/$name".replace('/', '\\')
         }
         val wineCommand = when {
-            desktop -> wineDesktopCommand(guestExe, args, helper)
+            desktop -> wineDesktopCommand(guestExe, args, helper, display[GuestScreenSize.DISPLAY_KEY])
             helper != null -> listOf(helper, checkNotNull(guestExe)) + args
             // Wait inside Wine for the managed process's Win32 exit code.
             monoMsi != null -> listOf("start.exe", "/b", "/wait", "/unix", guestGame ?: checkNotNull(guestExe)) + args
@@ -555,6 +560,16 @@ internal object BoxRuntime {
                     env["BURAN_GAMEPAD_SHM"] = "/tmp/$relative"
                     env["BURAN_GAMEPAD_LOCAL"] = "1"
                 }
+                if (display["BURAN_GAMEPAD_MODE"] == "generic" && "BURAN_GAMEPAD_SHM" in env &&
+                    context.assets.list("box-gamepad").orEmpty().contains("libburan-gamepad.so")
+                ) {
+                    // Older cached Gamescope rootfs images have the pre-mapper SDL bridge.
+                    val bridge = File.createTempFile("gamepad-mapper-", ".so", File(tmp))
+                    context.assets.open("box-gamepad/libburan-gamepad.so").use { input ->
+                        bridge.outputStream().use { input.copyTo(it) }
+                    }
+                    bind("${bridge.path}:/usr/local/lib/libburan-gamepad.so")
+                }
                 display["BURAN_AUDIO_SOCKET"]?.let { path ->
                     val tmpPath = Paths.get(tmp).normalize()
                     val socket = Paths.get(path).normalize()
@@ -567,6 +582,9 @@ internal object BoxRuntime {
             env["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/freedreno_icd.json"
             env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
             MangoHudOverlay.configure(root, display, env)
+            if (fossilize && game != null) {
+                BoxFossilize.prepare(context, state, GUEST_HOME, env)
+            }
             env["VK_LOADER_DEBUG"] = "error,driver"
             env["DXVK_LOG_LEVEL"] = "info"
             env["DXVK_LOG_PATH"] = GUEST_HOME
@@ -585,7 +603,11 @@ internal object BoxRuntime {
             }
         }
         external?.let { env.putAll(it.environment) }
+        if (dxvk) env.putAll(dxvkEnvironment)
         env.putAll(display.filterKeys { it.startsWith("SDL_") })
+        display["BURAN_GAMEPAD_MODE"]?.takeIf { it == "generic" || it == "xinput" }?.let {
+            env["BURAN_GAMEPAD_MODE"] = it
+        }
         external?.steamAppId?.let { id ->
             env["SteamAppId"] = id.toString()
             env["SteamGameId"] = id.toString()

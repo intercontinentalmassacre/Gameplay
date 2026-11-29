@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.display.GuestScreenSize
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Intent
@@ -221,6 +222,9 @@ class GameplayLaunchActivity : Activity() {
                     }
                     if (isBuranEmbedded) intent.getBundleExtra("buranGraphics")?.let {
                         gameIntent.putExtra("buranGraphics", it)
+                    }
+                    if (isBuranEmbedded) intent.getStringExtra(GuestScreenSize.EXTRA)?.let {
+                        gameIntent.putExtra(GuestScreenSize.EXTRA, it)
                     }
                     @Suppress("DEPRECATION")
                     val sessionStatus = intent.getParcelableExtra<ResultReceiver>(GAMEPLAY_SESSION_STATUS)

@@ -90,6 +90,7 @@ docs/*
 !docs/gamescope-experimental.md
 !docs/game-compatibility.md
 !README.md
+!buran/bnl/README.md
 !FRAME_GENERATION_BACKEND_PLAN.md
 !LICENSE
 !LICENSE.*

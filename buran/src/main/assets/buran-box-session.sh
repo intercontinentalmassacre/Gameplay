@@ -204,8 +204,23 @@ if [ "$result" -eq 0 ]; then
     if [ -n "${BURAN_DXVK_DLLS:-}" ]; then
         WINEDLLOVERRIDES="$WINEDLLOVERRIDES;${BURAN_DXVK_OVERRIDES:-d3d11,dxgi=n}"
     fi
-    run_wine "$WINEDLLOVERRIDES" "$@"
-    result=$?
+    if [ -n "${BURAN_FOSSILIZE_SESSION:-}" ]; then
+        export MESA_SHADER_CACHE_DIR="$BURAN_FOSSILIZE_ROOT/mesa"
+        if [ ! -s "$stop_file" ] && [ -n "${BURAN_FOSSILIZE_REPLAY:-}" ] && [ -f "$BURAN_FOSSILIZE_REPLAY" ]; then
+            DISABLE_FOSSILIZE=1 "$busybox" timeout -k 3 60 /usr/bin/env \
+                "LD_PRELOAD=${BURAN_KGSL_PRELOAD:-}" "$BURAN_FOSSILIZE_ROOT/tools/fossilize-replay" "$BURAN_FOSSILIZE_REPLAY" \
+                --num-threads 2 --timeout-seconds 25 --disable-rate-limiter \
+                --replayer-cache "$BURAN_FOSSILIZE_ROOT/replay.foz" ||
+                printf '%s\n' 'Buran: shader prewarm failed; continuing with game launch' >&2
+        fi
+        export FOSSILIZE=1 FOSSILIZE_DUMP_PATH="$BURAN_FOSSILIZE_SESSION/fossilize"
+        export VK_ADD_IMPLICIT_LAYER_PATH="${VK_ADD_IMPLICIT_LAYER_PATH:+$VK_ADD_IMPLICIT_LAYER_PATH:}$BURAN_FOSSILIZE_ROOT/tools"
+        export VK_LOADER_LAYERS_ALLOW="${VK_LOADER_LAYERS_ALLOW:+$VK_LOADER_LAYERS_ALLOW,}VK_LAYER_fossilize"
+    fi
+    if [ ! -s "$stop_file" ]; then
+        run_wine "$WINEDLLOVERRIDES" "$@"
+        result=$?
+    fi
 fi
 finish_wine || {
     printf '%s\n' 'Buran: could not confirm Wine server shutdown' >&2

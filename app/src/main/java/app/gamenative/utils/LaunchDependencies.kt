@@ -40,10 +40,12 @@ class LaunchDependencies {
         gameId: Int,
         setLoadingMessage: (String) -> Unit,
         setLoadingProgress: (Float) -> Unit,
+        prepareSteamAssets: Boolean = true,
     ) {
         val callbacks = LaunchDependencyCallbacks(setLoadingMessage, setLoadingProgress)
         try {
             for (dep in getLaunchDependencies(container, gameSource, gameId)) {
+                if (!prepareSteamAssets && dep === BionicSteamAssetsDependency) continue
                 if (!dep.isSatisfied(context, container, gameSource, gameId)) {
                     setLoadingMessage(dep.getLoadingMessage(context, container, gameSource, gameId))
                     dep.install(context, container, callbacks, gameSource, gameId)

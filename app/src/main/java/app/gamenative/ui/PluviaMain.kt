@@ -164,6 +164,7 @@ import app.gamenative.utils.UpdateChecker
 import app.gamenative.utils.UpdateInfo
 import app.gamenative.utils.UpdateInstaller
 import app.gamenative.utils.LaunchDependencies
+import app.gamenative.utils.launchdependencies.LaunchDependencyCallbacks
 import app.gamenative.workshop.WorkshopManager
 import app.gamenative.workshop.compatibility.SlayTheSpireModTheSpireCompatibility
 import com.winlator.container.Container
@@ -2650,8 +2651,6 @@ private fun preLaunchApp(
                 val intent = checkNotNull(BuranGameLaunch.playIntent(context, appId, existing, steamOnlineAllowed)) {
                     context.getString(R.string.local_runtime_buran_incompatible)
                 }
-                BuranCpuPackages.attach(context, existing, intent)
-                BuranGraphicsPackages.attach(context, existing, intent)
                 val controlsManager = PluviaApp.inputControlsManager
                     ?: com.winlator.inputcontrols.InputControlsManager(context)
                 val controllerProfile = buranControllerProfile(controlsManager, existing)
@@ -2686,6 +2685,18 @@ private fun preLaunchApp(
                     return@launch
                 }
                 if (steamOnline && promptForActiveSteamSession(usesBuran = true)) return@launch
+                if (existing != null) {
+                    // Buran bypasses the Winlator launch setup but reads the same installed packages.
+                    ContainerComponentPreparation.ensureInstalled(
+                        context, existing.containerJson, setLoadingMessage, setLoadingProgress,
+                    )
+                    LaunchDependencies().ensureLaunchDependencies(
+                        context, existing, gameSource, gameId, setLoadingMessage, setLoadingProgress,
+                        prepareSteamAssets = false,
+                    )
+                }
+                BuranCpuPackages.attach(context, existing, intent)
+                BuranGraphicsPackages.attach(context, existing, intent)
                 val steamAccountId = if (gameSource == GameSource.STEAM) SteamUtils.getSteam3AccountId() else null
                 val resolver = steamAccountId?.takeIf { it > 0 }?.let {
                     BuranCloudPaths.prefixToPath(context, appId, it, intent)
@@ -2715,7 +2726,10 @@ private fun preLaunchApp(
                         if (requiresSteamClient) {
                             setLoadingMessage(context.getString(R.string.connecting_to_steam))
                             setLoadingProgress(-1f)
-                            host = BuranSteamClientHost.start(context, intent, existing)
+                            host = BuranSteamClientHost.start(
+                                context, intent, existing,
+                                LaunchDependencyCallbacks(setLoadingMessage, setLoadingProgress),
+                            )
                         } else {
                             host = BuranInstalledProton.attachCasefoldProjection(context, intent)
                         }

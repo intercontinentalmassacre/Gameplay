@@ -354,14 +354,16 @@ object BestConfigService {
         )
 
         // Validate DXVK version
-        if (dxwrapper == "dxvk" && dxwrapperConfig.isNotEmpty()) {
-            val kvs = KeyValueSet(dxwrapperConfig)
-            val version = kvs.get("version")
-            if (version.isNotEmpty() && !ManifestComponentHelper.versionExists(version, availableDxvk)) {
-                Timber.tag("BestConfigService").w("DXVK version $version not found")
-                missing.add("DXVK $version")
+        ManifestComponentHelper.selectedDxvkVersion(dxwrapper, KeyValueSet(dxwrapperConfig).get("version"))
+            ?.takeIf(String::isNotEmpty)?.let { version ->
+                if (!ManifestComponentHelper.versionExists(version, availableDxvk) &&
+                    ManifestComponentHelper.findDxvkManifestEntry(version, manifestDxvk) == null &&
+                    installedContent.dxvk.none { ManifestComponentHelper.matchesWcpVersionName(it, version) }
+                ) {
+                    Timber.tag("BestConfigService").w("DXVK version $version not found")
+                    missing.add("DXVK $version")
+                }
             }
-        }
 
         // Validate VKD3D version
         if (dxwrapper == "vkd3d" && dxwrapperConfig.isNotEmpty()) {
@@ -590,17 +592,15 @@ object BestConfigService {
             }
         }
 
-        if (dxwrapper == "dxvk" && dxwrapperConfig.isNotEmpty()) {
-            val kvs = KeyValueSet(dxwrapperConfig)
-            val version = kvs.get("version")
-            if (version.isNotEmpty() && !ManifestComponentHelper.versionExists(version, locallyAvailableDxvk)) {
-                // Not locally available: if it exists in the manifest, enqueue it for download
-                val entry = ManifestComponentHelper.findManifestEntryForVersion(version, manifestDxvk)
-                if (entry != null) {
-                    addRequest(entry, ContentProfile.ContentType.CONTENT_TYPE_DXVK)
+        ManifestComponentHelper.selectedDxvkVersion(dxwrapper, KeyValueSet(dxwrapperConfig).get("version"))
+            ?.takeIf(String::isNotEmpty)?.let { version ->
+                if (!ManifestComponentHelper.versionExists(version, locallyAvailableDxvk)) {
+                    val entry = ManifestComponentHelper.findDxvkManifestEntry(version, manifestDxvk)
+                    if (entry != null && !ManifestComponentHelper.versionExists(entry.id, locallyAvailableDxvk)) {
+                        addRequest(entry, ContentProfile.ContentType.CONTENT_TYPE_DXVK)
+                    }
                 }
             }
-        }
 
         if (dxwrapper == "vkd3d" && dxwrapperConfig.isNotEmpty()) {
             val kvs = KeyValueSet(dxwrapperConfig)
@@ -961,4 +961,3 @@ object BestConfigService {
         }
     }
 }
-

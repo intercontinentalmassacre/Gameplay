@@ -34,7 +34,7 @@ object BionicSteamAssetsDependency : LaunchDependency {
     private const val BIONIC_STEAM_VERSION = "20260709"
     internal const val BIONIC_STEAM_ARCHIVE = "steam-androidarm64-$BIONIC_STEAM_VERSION.tzst"
     private const val BIONIC_STEAM_MARKER = ".bionic_steam_version"
-    private const val STEAMCLIENT_DLLS_ARCHIVE = "steamclient-dlls-20260619.tzst"
+    internal const val STEAMCLIENT_DLLS_ARCHIVE = "steamclient-dlls-20260619.tzst"
     private const val LSTEAMCLIENT_DLL = "lsteamclient.dll"
     private const val LIBSTEAMCLIENT_SO = "libsteamclient.so"
     private const val CACERT_PEM = "cacert.pem"
@@ -79,7 +79,11 @@ object BionicSteamAssetsDependency : LaunchDependency {
 
     /** Filename of the steam.exe helper (server asset + filesDir cache) for this container. */
     fun steamExeAssetFor(container: Container): String =
-        STEAM_EXE_BY_WINE[container.wineVersion] ?: STEAM_EXE
+        steamExeAssetFor(container.wineVersion)
+
+    internal fun steamExeAssetFor(wineVersion: String): String = STEAM_EXE_BY_WINE[wineVersion] ?: STEAM_EXE
+
+    internal fun exactBridgeArchiveFor(wineVersion: String): String? = LSTEAMCLIENT_ARCHIVE_BY_WINE[wineVersion]
 
     /** All steam.exe cache names we may have installed, for bionic-vs-real detection. */
     fun bionicSteamExeNames(): List<String> = listOf(STEAM_EXE, STEAM_EXE_PROTON11)
@@ -235,14 +239,22 @@ object BionicSteamAssetsDependency : LaunchDependency {
         callbacks: LaunchDependencyCallbacks,
         gameSource: GameSource,
         gameId: Int,
+    ) = installAssets(context, callbacks, steamExeAssetFor(container), lsteamclientArchiveFor(container),
+        prepareAndroidClient = true)
+
+    internal suspend fun installAssets(
+        context: Context,
+        callbacks: LaunchDependencyCallbacks,
+        steamExeAsset: String?,
+        lsteamclientArchive: String?,
+        prepareAndroidClient: Boolean,
+        androidClientPresent: ((File) -> Boolean)? = null,
     ) = coroutineScope {
         val imageFs = withContext(Dispatchers.IO) { ImageFs.find(context) }
         val filesDir = imageFs.filesDir
 
         // 1. steam.exe — cache only; XServerScreen.extractSteamFiles copies into the prefix each boot.
-        val steamExeAsset = steamExeAssetFor(container)
-        val steamExeCache = File(filesDir, steamExeAsset)
-        if (!withContext(Dispatchers.IO) { steamExeCache.exists() }) {
+        if (steamExeAsset != null && !withContext(Dispatchers.IO) { File(filesDir, steamExeAsset).exists() }) {
             callbacks.setLoadingMessage("Downloading $steamExeAsset")
             withContext(Dispatchers.IO) {
                 SteamService.downloadFile(
@@ -283,7 +295,6 @@ object BionicSteamAssetsDependency : LaunchDependency {
         // 2/3. Download the lsteamclient archive for the active Proton variant. The
         // extract into the Proton tree + copy into the prefix happen every boot in
         // extractLsteamclientIntoPrefix (always overwriting), not here.
-        val lsteamclientArchive = lsteamclientArchiveFor(container)
         if (lsteamclientArchive != null) {
             val archiveCache = File(filesDir, lsteamclientArchive)
             if (!withContext(Dispatchers.IO) { archiveCache.exists() }) {
@@ -301,7 +312,10 @@ object BionicSteamAssetsDependency : LaunchDependency {
 
         // 4. bionic Android libsteamclient.so (+ sibling libs), version-gated.
         val bionicArchiveCache = File(filesDir, BIONIC_STEAM_ARCHIVE)
-        if (!withContext(Dispatchers.IO) { bionicSteamInstalled(imageFs) }) {
+        if (prepareAndroidClient && !withContext(Dispatchers.IO) {
+                androidClientPresent?.invoke(imageFs.libDir) ?: bionicSteamInstalled(imageFs)
+            }
+        ) {
             suspend fun fetchBionicArchive() {
                 callbacks.setLoadingMessage("Downloading $BIONIC_STEAM_ARCHIVE")
                 withContext(Dispatchers.IO) {

@@ -24,6 +24,15 @@ class BuranGameLaunchTest {
     }
 
     @Test
+    fun steamAssetSelectionUsesTheGuestProtonVersion() {
+        assertEquals("steam.exe", BionicSteamAssetsDependency.steamExeAssetFor("proton-10.0-arm64ec-2"))
+        assertEquals("steam-proton11.exe", BionicSteamAssetsDependency.steamExeAssetFor("proton-11.0-1-arm64ec-1"))
+        assertEquals("lsteamclient-arm64ec-proton11.tzst",
+            BionicSteamAssetsDependency.exactBridgeArchiveFor("proton-11.0-1-arm64ec-1"))
+        assertNull(BionicSteamAssetsDependency.exactBridgeArchiveFor("proton-10.0-9-arm64ec-1"))
+    }
+
+    @Test
     fun forwardsDxvkSettingsAndPreservesThePocketProfileConfig() {
         val env = BuranGraphicsPackages.dxvkEnvironment(
             KeyValueSet("async=1,asyncCache=1,framerate=30"),
