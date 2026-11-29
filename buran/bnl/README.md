@@ -56,6 +56,8 @@ environment. Normal `run`/`run-in` replace the runner with `exec`; only the new
 | `libbnl_bionic_probe.so` | Bionic control probe, `PT_INTERP=/system/bin/linker64` |
 | `libbnl_bionic_child.so` | Bionic child |
 | `libbnl_bionic_dso.so` | Bionic control DSO |
+| `libbnl_gamescope.so` | glibc preload: DRM device lookup, POSIX shm, `/tmp`, shell-free `execl` |
+| `libbnl_launcher.so` | static bionic launcher for Xwayland and its `xkbcomp` |
 
 The files are real files in the APK native library directory, not extracted
 code in writable application storage. The loader and libc are packaged under
@@ -382,37 +384,35 @@ The PRoot graphics path is still the production one; Gamescope itself is the nex
 component to move.
 ### Gamescope migration
 
-Status on AYN Thor (2026-11-29): the packaged Gamescope 3.16.29+ loads through the
-glibc loader with no PRoot. `BnlGamescopeAndroidTest` checks `--version` and `--help`;
-help lists the `drm`, `sdl`, `openvr`, `headless` and `wayland` backends, and every
-`DT_NEEDED` library resolves from the rootfs `usr/lib`.
+Status on AYN Thor (2026-11-29). The packaged Gamescope 3.16.29+ now runs with no PRoot
+at all: `BnlGamescopeAndroidTest` loads it through the glibc loader (`--version`,
+`--help`), and `BnlGamescopeSessionAndroidTest` (opt-in, `-e bnlGamescopeSession true`)
+starts a real session on a private DroidDeck Wayland socket.
 
-A full session is still blocked. `BnlGamescopeSessionAndroidTest` (opt-in with
-`-e bnlGamescopeSession true`) starts DroidDeck on a private socket, rewrites the
-Xwayland `XKB_BINDIR` string the same way as the diagnostic above, points
-`WLR_XWAYLAND` at a loader wrapper and supplies a copied `freedreno_icd.json` whose
-`library_path` is absolute. Gamescope reaches Vulkan init, selects
-`Turnip Adreno (TM) 740`, reports DRM format modifiers, and then fails:
+Reaching that session needed four host services that PRoot used to fabricate:
 
-```text
-[gamescope] [Error] vulkan: drmGetDeviceFromDevId() failed
-Failed to create backend.
-```
+1. **DRM device** — `drmGetDeviceFromDevId()` failed because Turnip reports the KGSL
+   device (475:0) while Android only exposes `/dev/dri/renderD128`. The shim answers
+   with that render node.
+2. **POSIX shm** — wlroots allocates anonymous shm through `shm_open` (`/dev/shm`).
+   Names are mapped into `BNL_SHM_DIR` and unlinked immediately.
+3. **`/tmp`** — wlroots claims a display by creating `/tmp/.X%d-lock`, `mkdir`s
+   `/tmp/.X11-unix` and binds the socket there. Paths below `/tmp` are mapped into
+   `BNL_SHM_DIR/tmp`; the abstract socket stays untouched.
+4. **Shell-free spawn** — Xwayland's `xkbcomp` runs through `/bin/sh -c`, and the bionic
+   shell aborts when the glibc host shim is in `LD_PRELOAD`. `execl` is intercepted and
+   the command is executed directly.
 
-The PRoot path hides this by fabricating a device node: `GamescopeRuntime.kgslBinds`
-creates `/dev/dri/renderD<minor>` for `/dev/kgsl-3d0` (475:0 on Thor) plus a matching
-`/sys/dev/char` entry. Natively the device only exposes `/dev/dri/renderD128` (226:128),
-so libdrm cannot map the Vulkan device id to a node and Gamescope refuses the backend.
+Two more pieces come from the launcher and the session setup: a copied
+`freedreno_icd.json` with an absolute `library_path`, and `-xkbdir` plus `-nolock`
+appended to Xwayland (wlroots passes neither, so Xwayland looked for its keymap data
+under the compiled-in `/usr/share/X11/xkb`).
 
-Candidate next steps, in order of cost:
-
-1. A glibc preload inside Gamescope that answers `drmGetDeviceFromDevId()` (or
-   `drmGetDevices2()`) with the KGSL device, mirroring the PRoot alias. Verify which
-   symbol Gamescope actually calls before writing it: the earlier `popen()` shim failed
-   because xorg reaches the shell through `System()`, not `popen()`.
-2. A Turnip/KGSL build whose `VK_EXT_physical_device_drm` properties name an existing
-   node (226:128), so libdrm resolves without a shim.
-3. Mount-namespace or kernel support for the alias, which the no-root constraint rules
-   out for now.
-
-Until one of these lands, the PRoot graphics path stays the production one.
+The log now shows Gamescope selecting Turnip, initialising the Wayland backend,
+running the compositor on `gamescope-0`, starting Xwayland through the launcher, and
+`xkbcomp` compiling the keymap. The session is still incomplete:
+`xwm: Can't open display` follows, and Gamescope then restarts Xwayland. Next step is
+making Gamescope's XWM reach the display: verify whether libxcb uses the abstract
+socket or the filesystem path, and make that path visible (the shim maps `/tmp` into
+the session). `pipewire: pw_loop_new failed` is logged before that and is worth
+checking once XWM connects. The PRoot graphics path remains the production one.

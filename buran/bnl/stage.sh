@@ -57,6 +57,10 @@ tar --zstd -xf "$cache/$linuxfs" -C "$sysroot" \
 # glibc probe: a normal glibc PIE whose PT_INTERP is a relative file name.
 # The supervisor creates that name in the per-session directory so the child
 # exec can use the packaged loader without a package-specific absolute path.
+# Static bionic launcher: a shell script cannot start while a glibc object is in
+# LD_PRELOAD, so Xwayland and xkbcomp go through this launcher instead.
+"$clang" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -Werror \
+    -Wl,-z,max-page-size=16384 -o "$native/libbnl_launcher.so" "$src/bnl_launcher.c"
 glibc_flags=(
     --target=aarch64-linux-gnu --sysroot="$sysroot" -fuse-ld=lld -O2
     -Wall -Wextra -Werror -nostdlib
@@ -76,6 +80,11 @@ glibc_flags=(
     -Wl,-soname,libbnl_dso.so -Wl,-rpath,'$ORIGIN' -Wl,-z,max-page-size=16384 -Wl,-z,defs \
     "$src/bnl_dso.c" -L"$sysroot/usr/lib" -lc "$clang_rt" -o "$native/libbnl_dso.so"
 
+# Gamescope host shims: DRM device lookup, POSIX shm and the X11 socket path,
+# all of which PRoot used to fabricate. Like the probes it links against no libc.
+"$clang" --target=aarch64-linux-gnu -O2 -Wall -Wextra -Werror -fPIC -shared -nostdlib \
+    -Wl,-soname,libbnl_gamescope.so -Wl,-z,max-page-size=16384 \
+    "$src/bnl_gamescope.c" -o "$native/libbnl_gamescope.so"
 cp "$sysroot/usr/lib/ld-linux-aarch64.so.1" "$native/libbnl_ld.so"
 cp "$sysroot/usr/lib/libc.so.6" "$native/libbnl_libc.so"
 
@@ -94,7 +103,7 @@ check_interp() {
     fi
 }
 for path in libbnl_ld.so libbnl_libc.so libbnl_probe.so libbnl_child.so libbnl_dso.so \
-            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so; do
+            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so libbnl_gamescope.so libbnl_launcher.so; do
     check_elf "$native/$path" AArch64
 done
 check_interp "$native/libbnl_probe.so" libbnl_ld.so
@@ -121,7 +130,7 @@ check_pages() {
     done < <(readelf -lW "$native/$path" | awk '/^  LOAD/ {print $NF}')
 }
 for path in libbnl_ld.so libbnl_libc.so libbnl_probe.so libbnl_child.so libbnl_dso.so \
-            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so; do
+            libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so libbnl_gamescope.so libbnl_launcher.so; do
     check_pages "$path"
 done
 
@@ -132,7 +141,7 @@ done
     printf 'glibc source: https://sourceware.org/git/glibc.git (tag glibc-2.43)\n'
     printf 'glibc license: LGPL-2.1-or-later (COPYING.LIB)\n'
     for path in libbnl_ld.so libbnl_libc.so libbnl_probe.so libbnl_child.so libbnl_dso.so \
-                libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so; do
+                libbnl_bionic_probe.so libbnl_bionic_child.so libbnl_bionic_dso.so libbnl_gamescope.so libbnl_launcher.so; do
         printf '%s sha256: %s\n' "$path" "$(sha256sum "$native/$path" | cut -d ' ' -f 1)"
     done
 } > "$output/assets/bnl/sources.txt"

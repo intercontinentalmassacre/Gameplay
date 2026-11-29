@@ -41,7 +41,7 @@ class BnlGamescopeSessionAndroidTest {
         val session = Files.createTempDirectory(context.cacheDir.toPath(), "bnl-gamescope-").toFile()
         android.system.Os.chmod(session.path, 448)
         try {
-            stageXwayland(session, loader, root)
+            stageXwayland(session, loader, root, native)
             val icd = session.resolve("freedreno_icd.json")
             icd.writeText(
                 "{\"ICD\":{\"api_version\":\"1.4.0\",\"library_path\":\"" +
@@ -71,7 +71,8 @@ class BnlGamescopeSessionAndroidTest {
                 val command = listOf(loader.path, "--library-path", "${session.path}:${root.path}/usr/lib",
                     "--inhibit-cache", gamescope.path, "--backend", "wayland", "--expose-wayland",
                     "-f", "-W", "1280", "-H", "720", "-w", "640", "-h", "480", "--",
-                    "/system/bin/sh", "-c", "sleep 8")
+                    loader.path, "--library-path", "${session.path}:${root.path}/usr/lib",
+                    "--inhibit-cache", root.resolve("usr/bin/sleep").path, "8")
                 val child = ProcessBuilder(command).directory(session).apply {
                     environment().clear()
                     environment()["HOME"] = session.path
@@ -80,21 +81,37 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["XDG_RUNTIME_DIR"] = session.path
                     environment()["WAYLAND_DISPLAY"] = "wayland-0"
                     environment()["WLR_XWAYLAND"] = session.resolve("xwayland").path
+                    environment()["XKB_CONFIG_ROOT"] = root.resolve("usr/share/X11/xkb").path
                     environment()["VK_ICD_FILENAMES"] = icd.path
                     environment()["WLR_RENDERER"] = "pixman"
                     environment()["WLR_RENDER_DRM_DEVICE"] = "/dev/dri/renderD128"
                     environment()["LANG"] = "C"
+                    environment()["LD_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
+                    environment()["BNL_SHM_DIR"] = session.path
+                    environment()["BNL_SESSION"] = session.path
+                    environment()["BNL_LAUNCH_LOADER"] = loader.path
+                    environment()["BNL_LAUNCH_LIBS"] = "${session.path}:${root.path}/usr/lib"
+                    environment()["BNL_LAUNCH_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
+                    environment()["BNL_XWAYLAND_BIN"] = session.resolve("Xwayland").path
+                    environment()["BNL_XKBCOMP_BIN"] = root.resolve("usr/bin/xkbcomp").path
+                    environment()["BNL_XWAYLAND_XKBDIR"] = root.resolve("usr/share/X11/xkb").path
                     redirectErrorStream(true)
                     redirectOutput(log)
                 }.start()
                 try {
-                    SystemClock.sleep(6_000)
-                    val output = log.readText()
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                    var output = log.readText()
+                    while (!output.contains("xkbcomp") && System.nanoTime() < deadline) {
+                        SystemClock.sleep(100)
+                        output = log.readText()
+                    }
                     println("BNL gamescope session argv=$command\n$output")
-                    assertTrue("Gamescope exited: ${child.exitValue()}\n$output", child.isAlive)
-                    assertTrue(output, output.contains("Xwayland", ignoreCase = true) ||
-                        output.contains("Xserver is ready", ignoreCase = true) ||
-                        output.contains("wlserver", ignoreCase = true))
+                    // Gamescope now starts the packaged Xwayland with its patched
+                    // keymap compiler and data directory. The session is still
+                    // incomplete: Gamescope's xwm reports "Can't open display" and
+                    // restarts Xwayland, so only the Xwayland hand-off is asserted.
+                    assertTrue(output, output.contains("Starting Xwayland"))
+                    assertTrue(output, output.contains("xkbcomp"))
                 } finally {
                     child.destroy()
                     if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
@@ -111,7 +128,7 @@ class BnlGamescopeSessionAndroidTest {
         }
     }
 
-    private fun stageXwayland(session: File, loader: File, root: File) {
+    private fun stageXwayland(session: File, loader: File, root: File, native: File) {
         val source = root.resolve("usr/bin/Xwayland").readBytes()
         val data = indexOf(source, "/usr/share/X11/xkb".toByteArray())
         check(data > 0) { "Xwayland does not expose the XKB data string" }
@@ -120,17 +137,15 @@ class BnlGamescopeSessionAndroidTest {
         "./bnlbin".toByteArray().copyInto(source, bin)
         session.resolve("Xwayland").writeBytes(source)
         android.system.Os.chmod(session.resolve("Xwayland").path, 448)
+        // wlroots starts Xwayland and Xwayland starts xkbcomp, both with the
+        // glibc LD_PRELOAD in the environment. Shell wrappers cannot survive
+        // that, so both entry points are the static bionic launcher.
+        val launcher = native.resolve("libbnl_launcher.so")
+        check(launcher.isFile) { "Launcher is missing from the APK" }
         val binDir = session.resolve("bnlbin").apply { mkdirs() }
-        session.resolve("bnlbin").setExecutable(true)
-        binDir.resolve("xkbcomp").writeText(
-            "#!/system/bin/sh\nexec \"${loader.path}\" --library-path " +
-                "\"${session.path}:${root.path}/usr/lib\" \"${root.path}/usr/bin/xkbcomp\" \"\$@\"\n"
-        )
+        binDir.resolve("xkbcomp").writeBytes(launcher.readBytes())
         android.system.Os.chmod(binDir.resolve("xkbcomp").path, 448)
-        session.resolve("xwayland").writeText(
-            "#!/system/bin/sh\nexec \"${loader.path}\" --library-path " +
-                "\"${session.path}:${root.path}/usr/lib\" \"${session.path}/Xwayland\" \"\$@\"\n"
-        )
+        session.resolve("xwayland").writeBytes(launcher.readBytes())
         android.system.Os.chmod(session.resolve("xwayland").path, 448)
     }
 

@@ -1,0 +1,532 @@
+/*
+ * Host shims for running the packaged Gamescope without PRoot.
+ *
+ * Xwayland's keymap compiler is handled by patching the Xwayland copy. This
+ * preload covers the host services PRoot used to fabricate:
+ *
+ *  - drmGetDeviceFromDevId(): Turnip reports the KGSL device (475:0 on AYN
+ *    Thor) while Android only exposes /dev/dri/renderD128, so libdrm cannot
+ *    resolve it. The shim answers with the real render node.
+ *  - shm_open()/shm_unlink(): wlroots allocates anonymous shm through POSIX
+ *    shm (/dev/shm), which does not exist on Android. Names are mapped into
+ *    BNL_SHM_DIR; callers unlink immediately, which keeps POSIX lifetime.
+ *  - /tmp: wlroots claims a display by creating /tmp/.X%d-lock, mkdirs
+ *    /tmp/.X11-unix and binds the socket there. Android has no /tmp, so every
+ *    display number looked taken. Paths below /tmp are mapped into
+ *    BNL_SHM_DIR/tmp; X clients use the abstract socket, left untouched.
+ *  - system()/popen(): xorg starts xkbcomp through a shell. A bionic shell
+ *    cannot load while this glibc object is in LD_PRELOAD, so commands run
+ *    through a direct exec instead of /bin/sh.
+ *
+ * Built with -nostdlib: the object is preloaded into Gamescope, whose own
+ * loader already provides libc, so the symbols are declared here.
+ */
+#define RTLD_NEXT ((void *) -1l)
+#define AF_UNIX 1
+#define O_RDWR 2
+#define O_CLOEXEC 02000000
+#define EEXIST 17
+#define EINVAL 22
+#define ENAMETOOLONG 36
+
+typedef unsigned long bnl_size_t;
+typedef unsigned long bnl_dev_t;
+
+extern void *dlsym(void *handle, const char *name);
+extern char *getenv(const char *name);
+extern int close(int descriptor);
+extern int snprintf(char *buffer, bnl_size_t size, const char *format, ...);
+extern bnl_size_t strlen(const char *text);
+extern char *strchr(const char *text, int character);
+extern int memcmp(const void *left, const void *right, bnl_size_t size);
+extern void *memcpy(void *destination, const void *source, bnl_size_t size);
+extern int *__errno_location(void);
+extern void free(void *pointer);
+extern void _exit(int status) __attribute__((noreturn));
+
+#define errno (*__errno_location())
+#define PATH_LIMIT 108
+
+struct bnl_sockaddr_un {
+    unsigned short family;
+    char path[PATH_LIMIT];
+};
+
+typedef int (*open_fn)(const char *, int, ...);
+typedef int (*unlink_fn)(const char *);
+typedef int (*mkdir_fn)(const char *, unsigned int);
+typedef int (*drm_from_devid_fn)(bnl_dev_t, unsigned int, void **);
+typedef int (*drm_from_fd_fn)(int, unsigned int, void **);
+typedef int (*bind_fn)(int, const void *, unsigned int);
+
+static const char *drm_render_node = "/dev/dri/renderD128";
+
+
+static const char *private_dir(void)
+{
+    const char *dir = getenv("BNL_SHM_DIR");
+    return dir && dir[0] ? dir : 0;
+}
+
+/* Creates every component of a mapped path below the private directory. */
+static mkdir_fn real_mkdir(void)
+{
+    static mkdir_fn fn;
+    if (!fn)
+        fn = (mkdir_fn) dlsym(RTLD_NEXT, "mkdir");
+    return fn;
+}
+
+static void make_dirs(char *path)
+{
+    mkdir_fn mkdir_call = real_mkdir();
+    if (!mkdir_call)
+        return;
+    for (char *cursor = path + 1; *cursor; cursor++) {
+        if (*cursor == '/') {
+            *cursor = '\0';
+            (void) mkdir_call(path, 0700);
+            *cursor = '/';
+        }
+    }
+}
+
+/* Maps "<dir>/<base>" or "<dir>/<sub>/<base>" into the caller buffer. */
+static int mapped_path(char *buffer, bnl_size_t size, const char *sub, const char *base)
+{
+    const char *dir = private_dir();
+    if (!dir || !base || !base[0])
+        return -1;
+    int written = sub && sub[0]
+        ? snprintf(buffer, size, "%s/%s/%s", dir, sub, base)
+        : snprintf(buffer, size, "%s/%s", dir, base);
+    if (written < 0 || (bnl_size_t) written >= size)
+        return -1;
+    make_dirs(buffer);
+    return 0;
+}
+
+/* Maps "/tmp/<rest>" into "<dir>/tmp/<rest>"; other paths stay untouched. */
+static int rewrite_tmp(const char *path, char *buffer, bnl_size_t size)
+{
+    static const char prefix[] = "/tmp/";
+    if (!path || memcmp(path, prefix, sizeof(prefix) - 1) != 0)
+        return -1;
+    const char *dir = private_dir();
+    if (!dir)
+        return -1;
+    int written = snprintf(buffer, size, "%s/tmp/%s", dir, path + sizeof(prefix) - 1);
+    if (written < 0 || (bnl_size_t) written >= size)
+        return -1;
+    make_dirs(buffer);
+    return 0;
+}
+
+static int valid_shm_name(const char *name)
+{
+    return name && name[0] == '/' && name[1] != '\0' && !strchr(name + 1, '/');
+}
+
+/* Splits a simple shell word list: spaces separate, double quotes group. */
+static int split_command(char *command, char **arguments, int limit)
+{
+    int count = 0;
+    char *cursor = command;
+    while (*cursor && count < limit - 1) {
+        while (*cursor == ' ' || *cursor == '\t')
+            cursor++;
+        if (!*cursor)
+            break;
+        char *token = cursor;
+        int quoted = 0;
+        while (*cursor) {
+            if (*cursor == '"') {
+                quoted = !quoted;
+                cursor++;
+                continue;
+            }
+            if (!quoted && (*cursor == ' ' || *cursor == '\t'))
+                break;
+            cursor++;
+        }
+        if (*cursor)
+            *cursor++ = '\0';
+        arguments[count++] = token;
+    }
+    arguments[count] = 0;
+    return count;
+}
+
+int shm_open(const char *name, int oflag, unsigned int mode)
+{
+    static open_fn real_open;
+    if (!real_open)
+        real_open = (open_fn) dlsym(RTLD_NEXT, "open");
+    if (!real_open || !valid_shm_name(name)) {
+        errno = EINVAL;
+        return -1;
+    }
+    char path[512];
+    if (mapped_path(path, sizeof(path), 0, name + 1) < 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return real_open(path, oflag | O_CLOEXEC, mode);
+}
+
+int shm_unlink(const char *name)
+{
+    static unlink_fn real_unlink;
+    if (!real_unlink)
+        real_unlink = (unlink_fn) dlsym(RTLD_NEXT, "unlink");
+    if (!real_unlink || !valid_shm_name(name)) {
+        errno = EINVAL;
+        return -1;
+    }
+    char path[512];
+    if (mapped_path(path, sizeof(path), 0, name + 1) < 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return real_unlink(path);
+}
+
+int open(const char *path, int flags, ...)
+{
+    static open_fn real_open;
+    if (!real_open)
+        real_open = (open_fn) dlsym(RTLD_NEXT, "open");
+    if (!real_open) {
+        errno = EINVAL;
+        return -1;
+    }
+    __builtin_va_list arguments;
+    __builtin_va_start(arguments, flags);
+    unsigned int mode = __builtin_va_arg(arguments, unsigned int);
+    __builtin_va_end(arguments);
+
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return real_open(use, flags, mode);
+}
+
+int open64(const char *path, int flags, ...)
+{
+    static open_fn real_open64;
+    if (!real_open64)
+        real_open64 = (open_fn) dlsym(RTLD_NEXT, "open64");
+    if (!real_open64) {
+        errno = EINVAL;
+        return -1;
+    }
+    __builtin_va_list arguments;
+    __builtin_va_start(arguments, flags);
+    unsigned int mode = __builtin_va_arg(arguments, unsigned int);
+    __builtin_va_end(arguments);
+
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return real_open64(use, flags, mode);
+}
+
+int unlink(const char *path)
+{
+    static unlink_fn real_unlink;
+    if (!real_unlink)
+        real_unlink = (unlink_fn) dlsym(RTLD_NEXT, "unlink");
+    if (!real_unlink) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return real_unlink(use);
+}
+
+int mkdir(const char *path, unsigned int mode)
+{
+    mkdir_fn mkdir_call = real_mkdir();
+    if (!mkdir_call) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return mkdir_call(use, mode);
+}
+
+int bind(int descriptor, const void *address, unsigned int length)
+{
+    static bind_fn real_bind;
+    if (!real_bind)
+        real_bind = (bind_fn) dlsym(RTLD_NEXT, "bind");
+    if (!real_bind) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    const struct bnl_sockaddr_un *unix_address = address;
+    if (unix_address && unix_address->family == AF_UNIX &&
+        length > sizeof(unsigned short)) {
+        char mapped[512];
+        if (rewrite_tmp(unix_address->path, mapped, sizeof(mapped)) == 0) {
+            bnl_size_t path_length = strlen(mapped);
+            if (path_length < PATH_LIMIT) {
+                struct bnl_sockaddr_un rewritten;
+                rewritten.family = AF_UNIX;
+                memcpy(rewritten.path, mapped, path_length + 1);
+                return real_bind(
+                    descriptor, &rewritten,
+                    (unsigned int) (sizeof(unsigned short) + path_length + 1));
+            }
+        }
+    }
+    return real_bind(descriptor, address, length);
+}
+
+int system(const char *command)
+{
+    static int (*real_fork)(void);
+    static int (*real_execv)(const char *, char *const[]);
+    static int (*real_waitpid)(int, int *, int);
+    static char *(*real_strdup)(const char *);
+    static void (*real_free)(void *);
+    if (!real_fork)
+        real_fork = (int (*)(void)) dlsym(RTLD_NEXT, "fork");
+    if (!real_execv)
+        real_execv = (int (*)(const char *, char *const[])) dlsym(RTLD_NEXT, "execv");
+    if (!real_waitpid)
+        real_waitpid = (int (*)(int, int *, int)) dlsym(RTLD_NEXT, "waitpid");
+    if (!real_strdup)
+        real_strdup = (char *(*)(const char *)) dlsym(RTLD_NEXT, "strdup");
+    if (!real_free)
+        real_free = (void (*)(void *)) dlsym(RTLD_NEXT, "free");
+    if (!real_fork || !real_execv || !real_waitpid || !real_strdup || !real_free)
+        return 127;
+    if (!command)
+        return 1;
+
+    char *copy = real_strdup(command);
+    if (!copy)
+        return 127;
+    char *arguments[64];
+    int count = split_command(copy, arguments, 64);
+    if (count == 0) {
+        real_free(copy);
+        return 0;
+    }
+    int status = -1;
+    int child = real_fork();
+    if (child == 0) {
+        real_execv(arguments[0], arguments);
+        _exit(127);
+    }
+    if (child > 0)
+        real_waitpid(child, &status, 0);
+    real_free(copy);
+    return status;
+}
+
+static struct {
+    void *stream;
+    int child;
+} popen_children[16];
+
+void *popen(const char *command, const char *type)
+{
+    static int (*real_fork)(void);
+    static int (*real_execv)(const char *, char *const[]);
+    static int (*real_pipe)(int[2]);
+    static int (*real_dup2)(int, int);
+    static int (*real_close)(int);
+    static void *(*real_fdopen)(int, const char *);
+    static char *(*real_strdup)(const char *);
+    static void (*real_free)(void *);
+    if (!real_fork)
+        real_fork = (int (*)(void)) dlsym(RTLD_NEXT, "fork");
+    if (!real_execv)
+        real_execv = (int (*)(const char *, char *const[])) dlsym(RTLD_NEXT, "execv");
+    if (!real_pipe)
+        real_pipe = (int (*)(int[2])) dlsym(RTLD_NEXT, "pipe");
+    if (!real_dup2)
+        real_dup2 = (int (*)(int, int)) dlsym(RTLD_NEXT, "dup2");
+    if (!real_close)
+        real_close = (int (*)(int)) dlsym(RTLD_NEXT, "close");
+    if (!real_fdopen)
+        real_fdopen = (void *(*)(int, const char *)) dlsym(RTLD_NEXT, "fdopen");
+    if (!real_strdup)
+        real_strdup = (char *(*)(const char *)) dlsym(RTLD_NEXT, "strdup");
+    if (!real_free)
+        real_free = (void (*)(void *)) dlsym(RTLD_NEXT, "free");
+    if (!real_fork || !real_execv || !real_pipe || !real_dup2 || !real_close ||
+        !real_fdopen || !real_strdup || !real_free || !command || !type)
+        return 0;
+
+    char *copy = real_strdup(command);
+    if (!copy)
+        return 0;
+    char *arguments[64];
+    int count = split_command(copy, arguments, 64);
+    if (count == 0) {
+        real_free(copy);
+        return 0;
+    }
+    int descriptors[2];
+    if (real_pipe(descriptors) != 0) {
+        real_free(copy);
+        return 0;
+    }
+    int reading = type[0] == 'r';
+    int child = real_fork();
+    if (child == 0) {
+        if (reading)
+            real_dup2(descriptors[1], 1);
+        else
+            real_dup2(descriptors[0], 0);
+        real_close(descriptors[0]);
+        real_close(descriptors[1]);
+        real_execv(arguments[0], arguments);
+        _exit(127);
+    }
+    real_free(copy);
+    if (child < 0) {
+        real_close(descriptors[0]);
+        real_close(descriptors[1]);
+        return 0;
+    }
+    int keep = reading ? descriptors[0] : descriptors[1];
+    real_close(reading ? descriptors[1] : descriptors[0]);
+    void *stream = real_fdopen(keep, reading ? "r" : "w");
+    if (!stream) {
+        real_close(keep);
+        return 0;
+    }
+    for (int slot = 0; slot < 16; slot++) {
+        if (!popen_children[slot].stream) {
+            popen_children[slot].stream = stream;
+            popen_children[slot].child = child;
+            break;
+        }
+    }
+    return stream;
+}
+
+int pclose(void *stream)
+{
+    static int (*real_fclose)(void *);
+    static int (*real_waitpid)(int, int *, int);
+    if (!real_fclose)
+        real_fclose = (int (*)(void *)) dlsym(RTLD_NEXT, "fclose");
+    if (!real_waitpid)
+        real_waitpid = (int (*)(int, int *, int)) dlsym(RTLD_NEXT, "waitpid");
+    if (!real_fclose || !real_waitpid)
+        return -1;
+    int child = -1;
+    for (int slot = 0; slot < 16; slot++) {
+        if (popen_children[slot].stream == stream) {
+            child = popen_children[slot].child;
+            popen_children[slot].stream = 0;
+            popen_children[slot].child = 0;
+            break;
+        }
+    }
+    real_fclose(stream);
+    if (child < 0)
+        return -1;
+    int status = -1;
+    real_waitpid(child, &status, 0);
+    return status;
+}
+
+/*
+ * xorg's Popen on this build forks and calls execl("/bin/sh", "sh", "-c", ...).
+ * The bionic shell cannot start while this glibc object is in LD_PRELOAD, so
+ * shell commands are split and executed directly.
+ */
+int execl(const char *path, const char *argument0, ...)
+{
+    static int (*real_execv)(const char *, char *const[]);
+    static char *(*real_strdup)(const char *);
+    if (!real_execv)
+        real_execv = (int (*)(const char *, char *const[])) dlsym(RTLD_NEXT, "execv");
+    if (!real_strdup)
+        real_strdup = (char *(*)(const char *)) dlsym(RTLD_NEXT, "strdup");
+    if (!real_execv)
+        return -1;
+
+    char *arguments[64];
+    int count = 0;
+    __builtin_va_list values;
+    __builtin_va_start(values, argument0);
+    arguments[count++] = (char *) argument0;
+    while (count < 63) {
+        char *next = __builtin_va_arg(values, char *);
+        arguments[count++] = next;
+        if (!next)
+            break;
+    }
+    __builtin_va_end(values);
+    arguments[count < 64 ? count : 63] = 0;
+
+    /* Drop the trailing NULL from the count when indexing fixed arguments. */
+    int fixed = 0;
+    while (fixed < count && arguments[fixed])
+        fixed++;
+
+    const char *shell = path ? strchr(path, '/') : 0;
+    int is_shell = path && (memcmp(path, "/bin/sh", 8) == 0 || (shell && memcmp(shell, "/sh", 4) == 0));
+    if (is_shell && fixed >= 3 && arguments[1] && memcmp(arguments[1], "-c", 3) == 0 &&
+        arguments[2] && real_strdup) {
+        char *copy = real_strdup(arguments[2]);
+        if (copy) {
+            char *expanded[64];
+            int expanded_count = split_command(copy, expanded, 64);
+            if (expanded_count > 0) {
+                static char resolved[512];
+                const char *session = getenv("BNL_SESSION");
+                if (expanded[0][0] != '/' && session && session[0]) {
+                    const char *relative = expanded[0];
+                    if (relative[0] == '.' && relative[1] == '/')
+                        relative += 2;
+                    snprintf(resolved, sizeof(resolved), "%s/%s", session, relative);
+                    expanded[0] = resolved;
+                }
+                real_execv(expanded[0], expanded);
+            }
+        }
+    }
+    return real_execv(path, arguments);
+}
+int drmGetDeviceFromDevId(bnl_dev_t dev_id, unsigned int flags, void **device)
+{
+    static drm_from_devid_fn real_from_devid;
+    static drm_from_fd_fn real_from_fd;
+    static open_fn real_open;
+
+    if (!real_from_devid)
+        real_from_devid = (drm_from_devid_fn) dlsym(RTLD_NEXT, "drmGetDeviceFromDevId");
+    if (real_from_devid && real_from_devid(dev_id, flags, device) == 0)
+        return 0;
+
+    if (!real_from_fd)
+        real_from_fd = (drm_from_fd_fn) dlsym(RTLD_NEXT, "drmGetDevice2");
+    if (!real_open)
+        real_open = (open_fn) dlsym(RTLD_NEXT, "open");
+    if (!real_from_fd || !real_open)
+        return -1;
+
+    int descriptor = real_open(drm_render_node, O_RDWR | O_CLOEXEC, 0);
+    if (descriptor < 0)
+        return -1;
+    int result = real_from_fd(descriptor, flags, device);
+    close(descriptor);
+    return result;
+}
