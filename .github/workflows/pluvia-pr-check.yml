@@ -2,9 +2,9 @@ name: Gameplay build check
 
 on:
   push:
-    branches: [ "working-builds" ]
+    branches: [ "nightly", "working-builds" ]
   pull_request:
-    branches: [ "working-builds" ]
+    branches: [ "nightly", "working-builds" ]
     paths-ignore:
       - '**.md'
       - '.gitignore'

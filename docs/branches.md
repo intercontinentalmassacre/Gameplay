@@ -1,25 +1,28 @@
 # Branches
 
-The repository keeps three long-lived branches. Everything else is removed once its
-changes have reached `working-builds`.
+Three long-lived branches, each with one job.
 
 | Branch | Purpose | Who writes it |
 |---|---|---|
-| `main` | The latest published release, plus the generated changelog entry for it | Only [`main-from-tag.yml`](../.github/workflows/main-from-tag.yml) |
-| `working-builds` | Release branch; every change lands here first | Pull requests and direct pushes |
-| `nightly` | Rolling copy of every change; always the tip of `working-builds` | Only [`nightly.yml`](../.github/workflows/nightly.yml) |
+| `nightly` | Default branch. All development lands here | Every pull request and push |
+| `working-builds` | Hardware-verified work; releases are tagged here | Pull requests from `nightly` for changes that run on real devices |
+| `main` | The latest published release plus its generated changelog entry | Only [`main-from-tag.yml`](../.github/workflows/main-from-tag.yml) |
 
 ## Flow
 
-1. Work goes to `working-builds` through a pull request; `pluvia-pr-check.yml` runs
-   there. Nothing is pushed to `main` or `nightly` by hand.
-2. Every push to `working-builds` fast-forwards `nightly` to the same commit, so
-   `nightly` always carries all changes.
-3. A release starts with a `v*` tag on a commit from `working-builds` (see
+1. Work goes to `nightly` (pull requests or direct pushes).
+   [`pluvia-pr-check.yml`](../.github/workflows/pluvia-pr-check.yml) runs the build
+   checks there.
+2. A change that runs on hardware is pulled into `working-builds` with a pull request
+   from `nightly`. Nothing reaches `working-builds` without that verification.
+3. A release is a `v*` tag on a commit from `working-builds` (see
    [Updates and releases](../README.md#updates-and-releases)). Two workflows run:
    - `release.yml` builds and publishes the signed APK;
    - `main-from-tag.yml` moves `main` to the tagged commit and prepends a changelog
      entry for everything since the previous tag.
+
+`main` and `working-builds` are never written by hand; `nightly` is the only branch
+where ordinary commits land.
 
 ## Release changelog
 
@@ -43,6 +46,8 @@ git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
 
 ## Notes
 
+- Repository settings must have `nightly` as the default branch so pull requests and
+  fresh clones target it. This is a GitHub setting, not a file in the repository.
 - `main` is force-updated because tags are cut from `working-builds`, whose history is
   not always linear. The workflow moves a local `main` branch, so it pushes a commit;
   pushing the tag object itself (`git push origin refs/tags/v0.7:refs/heads/main`) is
@@ -50,6 +55,4 @@ git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
   `git push --force origin v0.7^{commit}:refs/heads/main` or the commit id.
 - If the remote refuses the update, the run pushes a `release/<tag>` branch and opens a
   pull request with the generated changelog.
-- `nightly` is fast-forward only. If a commit lands on `nightly` directly, the mirror
-  run leaves `nightly` untouched and reports it instead of overwriting the commit.
 - Tagged builds are reproduced from the tag, never from a branch tip.
