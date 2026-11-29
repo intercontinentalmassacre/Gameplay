@@ -407,6 +407,32 @@ int lstat(const char *path, void *info)
         use = mapped;
     return real_lstat(use, info);
 }
+/*
+ * Xwayland reports -displayfd readiness before it accepts X11 clients, and
+ * Gamescope's steamcompmgr exits when its single XOpenDisplay(":0") fails.
+ * Retry for a short while so the display connection waits for the server.
+ */
+void *XOpenDisplay(const char *name)
+{
+    static void *(*real_open_display)(const char *);
+    static int (*real_usleep)(unsigned int);
+    if (!real_open_display)
+        real_open_display = (void *(*)(const char *)) dlsym(RTLD_NEXT, "XOpenDisplay");
+    if (!real_usleep)
+        real_usleep = (int (*)(unsigned int)) dlsym(RTLD_NEXT, "usleep");
+    if (!real_open_display)
+        return 0;
+    for (int attempt = 0; attempt < 300; attempt++) {
+        void *display = real_open_display(name);
+        if (display)
+            return display;
+        if (real_usleep)
+            real_usleep(10000);
+        else
+            break;
+    }
+    return 0;
+}
 int system(const char *command)
 {
     static int (*real_fork)(void);

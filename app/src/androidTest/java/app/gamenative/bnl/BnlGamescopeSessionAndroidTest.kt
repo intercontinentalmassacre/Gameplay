@@ -90,7 +90,6 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["LD_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
                     environment()["BNL_SHM_DIR"] = session.path
                     environment()["BNL_SESSION"] = session.path
-                    environment()["BNL_TRACE"] = "1"
                     environment()["BNL_LAUNCH_LOADER"] = loader.path
                     environment()["BNL_LAUNCH_LIBS"] = "${session.path}:${root.path}/usr/lib"
                     environment()["BNL_LAUNCH_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
@@ -107,13 +106,17 @@ class BnlGamescopeSessionAndroidTest {
                         SystemClock.sleep(100)
                         output = log.readText()
                     }
+                    SystemClock.sleep(4_000)
+                    output = log.readText()
                     println("BNL gamescope session argv=$command\n$output")
-                    // Gamescope now starts the packaged Xwayland with its patched
-                    // keymap compiler and data directory. The session is still
-                    // incomplete: Gamescope's xwm reports "Can't open display" and
-                    // restarts Xwayland, so only the Xwayland hand-off is asserted.
+                    // Gamescope starts the packaged Xwayland, compiles its keymap,
+                    // and its steamcompmgr opens the display: the XOpenDisplay shim
+                    // waits out Xwayland's listen-before-accept window, so the
+                    // "Can't open display" exit no longer happens.
                     assertTrue(output, output.contains("Starting Xwayland"))
                     assertTrue(output, output.contains("xkbcomp"))
+                    assertTrue(output, !output.contains("Can't open display"))
+                    assertTrue(output, child.isAlive)
                 } finally {
                     child.destroy()
                     if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
@@ -126,11 +129,43 @@ class BnlGamescopeSessionAndroidTest {
                 texture.release()
             }
         } finally {
-            session.resolve("trace.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLTRACE $it") }
             session.deleteRecursively()
         }
     }
 
+    /**
+     * Gamescope's steamcompmgr exits when XOpenDisplay(":0") returns null, so a
+     * second client is exactly what fails there. This probe connects to the
+     * session copy of the X11 socket and reports whether the setup reply arrives.
+     */
+    private fun probeX11(session: File) {
+        val socket = session.resolve("tmp/.X11-unix/X0")
+        val listing = session.resolve("tmp").walkTopDown().map { it.name }.joinToString(",")
+        val connectionType = Class.forName("org.buran.runtime.display.X11Connection")
+        val connection = connectionType.getField("INSTANCE").get(null)
+        var setup = -1
+        val failure = try {
+            val onSetup: (java.nio.ByteBuffer) -> Unit = { info -> setup = info.remaining() }
+            (connectionType.getMethod("connect", File::class.java, ByteArray::class.java,
+                Function1::class.java)
+                .invoke(connection, socket, ByteArray(16), onSetup) as AutoCloseable).close()
+            null
+        } catch (error: Throwable) {
+            error
+        }
+        println("BNL X11 probe socket=${socket.path} exists=${socket.exists()} tmp=[$listing] " +
+            "setup=$setup failure=$failure")
+        val probe = session.resolve("x11-probe.log")
+        val probeBinary = File(java.io.File(InstrumentationRegistry.getInstrumentation()
+            .targetContext.applicationInfo.nativeLibraryDir), "libbnl_x11_probe.so")
+        if (probeBinary.isFile) {
+            ProcessBuilder(probeBinary.path, "0").redirectErrorStream(true)
+                .redirectOutput(probe).start().waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+            println("BNL X11 abstract probe: ${probe.readText().trim()}")
+        } else {
+            println("BNL X11 abstract probe: missing $probeBinary")
+        }
+    }
     private fun stageXwayland(session: File, loader: File, root: File, native: File) {
         val source = root.resolve("usr/bin/Xwayland").readBytes()
         val data = indexOf(source, "/usr/share/X11/xkb".toByteArray())

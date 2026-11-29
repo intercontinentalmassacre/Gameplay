@@ -20,6 +20,9 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int looks_like(const char *path, const char *name)
@@ -69,6 +72,34 @@ int main(int argc, char **argv)
         }
     }
     arguments[index] = NULL;
+
+    /* Diagnostic: keep a parent that records the child's exit status. */
+    if (!is_xkbcomp && getenv("BNL_LAUNCH_WAIT")) {
+        pid_t child = fork();
+        if (child == 0) {
+            execv(loader, arguments);
+            _exit(127);
+        }
+        if (child > 0) {
+            int status = 0;
+            (void) waitpid(child, &status, 0);
+            char path[512];
+            int written = snprintf(path, sizeof(path), "%s/xwayland-exit.log", session);
+            if (written > 0 && written < (int) sizeof(path)) {
+                int descriptor = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+                if (descriptor >= 0) {
+                    char line[128];
+                    int length = snprintf(line, sizeof(line), "exit status=%d signal=%d\n",
+                        WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                        WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+                    if (length > 0)
+                        (void) write(descriptor, line, (size_t) length);
+                    close(descriptor);
+                }
+            }
+            return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        }
+    }
 
     execv(loader, arguments);
     return 127;

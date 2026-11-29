@@ -412,16 +412,18 @@ The log now shows Gamescope selecting Turnip, initialising the Wayland backend,
 running the compositor on `gamescope-0`, starting Xwayland through the launcher, and
 `xkbcomp` compiling the keymap.
 
-The session still stops right after that. The exact site is gamescope's
-`CWaylandServer::on_xwayland_ready`: it runs `dpy = XOpenDisplay(":0")`, and
-`steamcompmgr.cpp` exits with `xwm: Can't open display` when that returns null.
-Instrumented `connect()` calls show the abstract socket path being used successfully
-once (`connect-abstract @ = 0`), so the wlroots side reaches Xwayland, while the
-`XOpenDisplay` connection is the one that fails. The next things to check, in order:
-whether wlroots started Xwayland with an `-auth` file that `XOpenDisplay` cannot read
-(the shim could map `XAUTHORITY` into the session), whether `XOpenDisplay` is called
-before Xwayland accepts its second client, and whether the abstract socket is the only
-one visible to `XOpenDisplay` while libX11 insists on the filesystem path.
-`pipewire: pw_loop_new failed` is logged just before and is worth checking once the X
-connection works. `BNL_TRACE=1` enables the socket trace in `BNL_SHM_DIR/trace.log`.
-The PRoot graphics path remains the production one.
+The session then stopped at gamescope's `CWaylandServer::on_xwayland_ready`, which runs
+`dpy = XOpenDisplay(":0")`; `steamcompmgr.cpp` exits with `xwm: Can't open display`
+when that returns null. An X11 probe showed why: Xwayland reports `-displayfd`
+readiness before it accepts X11 clients, so the single `XOpenDisplay` raced the server
+and returned null. The shim now retries `XOpenDisplay` for a few seconds, and the
+session survives: the compositor, the patched Xwayland and steamcompmgr's X11 context
+all come up, and `BnlGamescopeSessionAndroidTest` asserts the process is alive with no
+`Can't open display` in its log.
+
+What is still missing before this can carry a game: screen capture is unavailable
+because `pipewire: pw_loop_new failed`, glamor falls back to software acceleration
+(the GBM backend cannot open a device), and the guest environment (Vulkan ICD, DRI and
+input plumbing) that the PRoot path builds is not assembled yet. `BNL_TRACE=1` keeps
+the socket trace in `BNL_SHM_DIR/trace.log`. The PRoot graphics path remains the
+production one.
