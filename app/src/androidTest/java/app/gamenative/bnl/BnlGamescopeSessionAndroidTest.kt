@@ -106,7 +106,7 @@ class BnlGamescopeSessionAndroidTest {
                         SystemClock.sleep(100)
                         output = log.readText()
                     }
-                    SystemClock.sleep(4_000)
+                    SystemClock.sleep(12_000)
                     output = log.readText()
                     println("BNL gamescope session argv=$command\n$output")
                     // Gamescope starts the packaged Xwayland, compiles its keymap,

@@ -422,8 +422,11 @@ all come up, and `BnlGamescopeSessionAndroidTest` asserts the process is alive w
 `Can't open display` in its log.
 
 What is still missing before this can carry a game: screen capture is unavailable
-because `pipewire: pw_loop_new failed`, glamor falls back to software acceleration
-(the GBM backend cannot open a device), and the guest environment (Vulkan ICD, DRI and
-input plumbing) that the PRoot path builds is not assembled yet. `BNL_TRACE=1` keeps
+because `pipewire: pw_loop_new failed` (the runtime rootfs ships `libpipewire` but no
+`/usr/share/pipewire` config, modules or SPA plugins, so it cannot initialise), glamor
+falls back to software acceleration (the GBM backend cannot open a device), and the
+guest environment (Vulkan ICD, DRI and input plumbing) that the PRoot path builds is
+not assembled yet. A 12-second soak keeps the session alive with a single Xwayland
+start and no restarts. `BNL_TRACE=1` keeps
 the socket trace in `BNL_SHM_DIR/trace.log`. The PRoot graphics path remains the
 production one.
