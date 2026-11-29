@@ -496,3 +496,23 @@ fn processes_containing(needle: &[u8]) -> Vec<i32> {
     }
     found
 }
+
+#[test]
+fn describe_reports_the_elf_contract_without_executing() {
+    let current = std::env::current_exe().unwrap();
+    let described = bnl::describe(&current).unwrap();
+    assert!(described.contains("machine="), "{described}");
+    assert!(described.contains("type="), "{described}");
+    assert!(described.contains("executable=yes"), "{described}");
+
+    let missing = std::env::temp_dir().join("bnl-describe-missing");
+    assert!(bnl::describe(&missing).is_err());
+
+    let text = std::env::temp_dir().join(format!("bnl-describe-{}", std::process::id()));
+    fs::write(&text, b"not an elf").unwrap();
+    assert_eq!(
+        bnl::describe(&text).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    let _ = fs::remove_file(&text);
+}

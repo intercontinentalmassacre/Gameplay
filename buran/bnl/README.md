@@ -125,6 +125,18 @@ Stop guarantees for this limited graph:
 This does not make process groups a universal container for arbitrary
 daemonizing descendants. It covers the probe and its direct child only.
 
+## ELF preflight
+
+`libburan.so bnl-probe PATH` prints the facts a launch validates without executing
+anything: ELF machine and type, `PT_INTERP`, and whether the file is executable. It is
+the same parser `bnl-run` uses, so it rejects truncated or non-ELF files with the same
+error. Use it before staging a component or when a launch fails early:
+
+```sh
+adb shell run-as app.gameplay.debug \
+  "<nativeLibraryDir>/libburan.so bnl-probe <absolute path>"
+```
+
 ## Running from Gameplay
 
 1. Build and install the modern debug variant:
@@ -252,6 +264,10 @@ with three existing warnings in `game_dependencies.rs`. The modified Rust
 files pass `rustfmt --check`; the crate-wide check still reports pre-existing
 formatting differences in `game_dependencies.rs`.
 
+The `bnl` job in `pluvia-pr-check.yml` runs these three steps (host tests,
+clippy, `rustfmt --check` on `bnl.rs` and `tests/bnl_stage1.rs`) on every push to
+`nightly` and every pull request that targets `nightly` or `working-builds`.
+
 The integration test builds host Bionic-like and glibc-like probes from the
 same C sources and exercises:
 
@@ -344,6 +360,17 @@ adb shell am instrument -w -e bnlXwaylandReady true \
 The next build change needs a relocatable `xkbcomp` invocation and a writable
 XKB output directory. It must still run as the app UID, without adding global
 filesystem mappings or privileges.
+
+### xkbcomp blocker
+
+The pinned Xwayland has no runtime override for the keymap compiler. Its binary contains
+the command template `"%s%sxkbcomp" -w %d %s -xkm "%s" -em1 %s -emp %s -eml %s
+"%s%s.xkm"`, but no `XKB_BINDIR` or `XKBCOMP` environment name, and `-xkbdir` relocates
+only the XKB data tree. The recorded failure (`sh: /usr/bin/xkbcomp: inaccessible or not
+found`) therefore cannot be fixed from the launch environment: it needs either a rebuilt
+Xwayland with a relocatable `XKB_BINDIR` and a writable `.xkm` output directory, or a
+filesystem mapping that provides `/usr/bin/xkbcomp`. Until then the private Xwayland
+session stays a diagnostic and the PRoot graphics path remains the production one.
 
 ### Gamescope migration
 

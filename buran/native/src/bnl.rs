@@ -74,6 +74,42 @@ fn env_library_path(first: &Path, second: &Path) -> String {
     format!("{}:{}", first.display(), second.display())
 }
 
+/// Reports the ELF facts a BNL launch validates, without executing anything.
+pub fn describe(path: &Path) -> io::Result<String> {
+    let info = elf_info(path)?;
+    let executable = path.metadata()?.permissions().mode() & 0o111 != 0;
+    Ok(format!(
+        "path={}\nmachine={} ({})\ntype={} ({})\ninterp={}\nexecutable={}",
+        path.display(),
+        info.machine,
+        machine_name(info.machine),
+        info.kind,
+        kind_name(info.kind),
+        info.interpreter().unwrap_or("none"),
+        if executable { "yes" } else { "no" },
+    ))
+}
+
+fn machine_name(machine: u16) -> &'static str {
+    match machine {
+        3 => "i386",
+        40 => "arm",
+        62 => "x86_64",
+        183 => "aarch64",
+        _ => "unknown",
+    }
+}
+
+fn kind_name(kind: u16) -> &'static str {
+    match kind {
+        1 => "REL",
+        2 => "EXEC",
+        3 => "DYN",
+        4 => "CORE",
+        _ => "unknown",
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Bionic,
