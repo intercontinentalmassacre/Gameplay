@@ -164,7 +164,7 @@ if (!cached.isDirectory()) {
     def ndk = androidComponents.sdkComponents.ndkDirectory
     def prepare = tasks.register('prepareRuntime', Exec) {
         inputs.files(fileTree('native') { exclude 'target/**' }, fileTree('box'), fileTree('gamescope'),
-            fileTree('dxvk'), 'src/main/assets/buran-box-session.sh',
+            fileTree('bnl'), fileTree('dxvk'), 'src/main/assets/buran-box-session.sh',
             'prepare-runtime.sh', 'runtime-files.txt', 'rust-toolchain.toml')
         inputs.property('ndkVersion', android.ndkVersion)
         outputs.dir(runtime)

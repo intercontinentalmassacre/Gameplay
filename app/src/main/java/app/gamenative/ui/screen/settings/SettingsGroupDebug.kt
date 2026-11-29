@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -29,13 +30,15 @@ import app.gamenative.ui.theme.settingsTileColorsDebug
 import com.alorma.compose.settings.ui.SettingsGroup
 import app.gamenative.ui.component.settings.SettingsMenuLink
 import app.gamenative.ui.component.settings.SettingsSwitch
+import app.gamenative.BuildConfig
 import app.gamenative.PrefManager
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.theme.settingsTileColorsAlt
 import com.winlator.PrefManager as WinlatorPrefManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import app.gamenative.ui.component.dialog.WineDebugChannelsDialog
@@ -88,6 +91,10 @@ fun SettingsGroupDebug() {
         if (isPreview) false else WinlatorPrefManager.getBoolean("enable_box86_64_logs", false)
     ) }
     var latestCrashFile: File? by rememberSaveable { mutableStateOf(null) }
+    val scope = rememberCoroutineScope()
+    var bnlRunning by remember { mutableStateOf(false) }
+    var bnlText by remember { mutableStateOf("") }
+    var showBnlDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val crashDir = File(context.getExternalFilesDir(null), "crash_logs")
         latestCrashFile = crashDir.listFiles()
@@ -138,6 +145,30 @@ fun SettingsGroupDebug() {
             fileText = crashText,
             onSave = { latestCrashFile?.let { file -> saveResultContract.launch(file.name) } },
             onDismissRequest = { showLogcatDialog = false },
+        )
+    }
+
+    val saveBnlReport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { resultUri ->
+        try {
+            resultUri?.let { uri ->
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(bnlText.toByteArray())
+                }
+            }
+        } catch (e: Exception) {
+            SnackbarManager.show("Failed to save the BNL report")
+        }
+    }
+
+    if (showBnlDialog) {
+        CrashLogDialog(
+            visible = true,
+            fileName = "bnl-stage1-report.json",
+            fileText = bnlText,
+            onSave = { saveBnlReport.launch("bnl-stage1-report.json") },
+            onDismissRequest = { showBnlDialog = false },
         )
     }
 
@@ -257,6 +288,58 @@ fun SettingsGroupDebug() {
         )
     }
 
+    if (BuildConfig.MODERN_ANDROID) SettingsGroup(title = { Text("Buran Native Loader") }) {
+        val bnlReport = if (isPreview) null else BnlDebugBridge.reportFile(context)
+        SettingsMenuLink(
+            colors = settingsTileColors(),
+            title = { Text("Run stage 1 probe") },
+            subtitle = {
+                Text(
+                    text = if (bnlRunning) {
+                        "Running Bionic control and glibc probes…"
+                    } else {
+                        "Bionic control + glibc process without PRoot (internal experiment)"
+                    },
+                )
+            },
+            enabled = !bnlRunning,
+            onClick = {
+                bnlRunning = true
+                scope.launch {
+                    try {
+                        bnlText = withContext(Dispatchers.IO) { BnlDebugBridge.run(context) }
+                        showBnlDialog = true
+                    } catch (error: Exception) {
+                        bnlText = "BNL diagnostic failed: " +
+                            (error.message ?: error.javaClass.simpleName)
+                        showBnlDialog = true
+                    } finally {
+                        bnlRunning = false
+                    }
+                }
+            },
+        )
+        if (bnlRunning) {
+            SettingsMenuLink(
+                colors = settingsTileColorsDebug(),
+                title = { Text("Cancel BNL run") },
+                subtitle = { Text("Stop the probe and its child") },
+                onClick = { BnlDebugBridge.cancel() },
+            )
+        }
+        SettingsMenuLink(
+            colors = settingsTileColors(),
+            title = { Text("View last BNL report") },
+            subtitle = { Text(bnlReport?.path ?: "Unavailable in this build") },
+            enabled = bnlReport?.isFile == true,
+            onClick = {
+                bnlText = runCatching { bnlReport?.readText() }
+                    .getOrNull() ?: "BNL report is unavailable"
+                showBnlDialog = true
+            },
+        )
+    }
+
     SettingsGroup(title = { Text(stringResource(R.string.settings_debug_maintenance_group)) }) {
         SettingsMenuLink(
             modifier = Modifier.combinedClickable(
@@ -306,6 +389,37 @@ fun SettingsGroupDebug() {
             subtitle = { Text(text = stringResource(R.string.settings_debug_clear_cache_subtitle)) },
             onClick = {},
         )
+    }
+}
+
+/** Keeps the Buran-only diagnostic out of legacy variants that do not link :buran. */
+private object BnlDebugBridge {
+    private fun probe(): Any? = runCatching {
+        val type = Class.forName("org.buran.runtime.BnlProbe")
+        type.getField("INSTANCE").get(null)
+    }.getOrNull()
+
+    fun reportFile(context: android.content.Context): File? = runCatching {
+        val type = Class.forName("org.buran.runtime.BnlProbe")
+        val instance = probe() ?: return null
+        type.getMethod("reportFile", android.content.Context::class.java)
+            .invoke(instance, context) as? File
+    }.getOrNull()
+
+    fun run(context: android.content.Context): String {
+        val type = Class.forName("org.buran.runtime.BnlProbe")
+        val instance = type.getField("INSTANCE").get(null)
+        val result = type.getMethod("run", android.content.Context::class.java)
+            .invoke(instance, context)
+        return result.javaClass.getMethod("getSummary").invoke(result) as String
+    }
+
+    fun cancel() {
+        runCatching {
+            val type = Class.forName("org.buran.runtime.BnlProbe")
+            val instance = type.getField("INSTANCE").get(null)
+            type.getMethod("cancel").invoke(instance)
+        }
     }
 }
 

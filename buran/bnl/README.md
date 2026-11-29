@@ -1,0 +1,297 @@
+# BNL stage 1 — native process probe
+
+Status: `VERIFIED_ON_DEVICE` for the stage-1 scenario on AYN Thor (Android 13,
+API 33, arm64-v8a, 4 KiB pages). This status does not include Gamescope,
+Xwayland, 16 KiB devices, or the rest of the future BNL.
+
+This directory contains the first Buran Native Loader experiment. It starts a
+separate Linux ARM64 glibc process from the installed Gameplay APK without
+PRoot, then proves the process can load a DSO, create a thread, spawn its own
+child, exchange data with the supervisor, and exit cleanly. A Bionic control
+probe runs through the same protocol so a BNL failure can be separated from an
+Android launch failure.
+
+The experiment is reachable only from **Settings → System → Debug → Buran
+Native Loader → Run stage 1 probe**. Ordinary game launches do not use it.
+
+## Audit snapshot
+
+- Repository: `intercontinentalmassacre/Gameplay`
+- Branch used for the verification: `bnl-stage1-verified` (BNL-only worktree).
+- Base commit: `669e1a38c6adc72bd664fb4fcdf10edaafdf894f`
+  (`Address Buran launch and native dependency review findings`)
+- Target application context: modern ARM64 Gameplay (`app.gameplay.debug` in a
+  debug build), `targetSdk 36`, `minSdk 29`.
+
+### PRoot responsibility map
+
+| PRoot function | Current consumer and code | Stage-1 replacement | Verification | Remaining blocker |
+| --- | --- | --- | --- | --- |
+| Virtual root and bind mounts | `app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java` builds `libproot.so --rootfs ... --bind ...`; `BoxRuntime.kt` and `GamescopeRuntime.kt` do the same for Buran modes | Explicit absolute paths for every BNL executable, DSO and resource. The glibc loader receives `--library-path <nativeLibraryDir>` | BNL report `launch.argv`, `launch.libraryPath`, stage `start` | Wine/Gamescope still require their imagefs/rootfs; BNL does not emulate a root |
+| `/dev`, `/proc`, `/sys` | `GuestProgramLauncherComponent`, `BoxRuntime.kt`, `GamescopeRuntime.kt` bind them into the virtual root | Not provided. The probe does not need device nodes; it reads `/proc/self/status` and uses inherited file descriptors | BNL identity stage reports `tracer=0` | GPU, input and DRM components still need the existing mappings |
+| `/tmp` and `/dev/shm` | Guest launchers bind host directories; `BoxRuntime.kt` binds a private `shm` for DXVK | The BNL session directory is the working directory and `TMPDIR`; the probe uses `socketpair`, not `/dev/shm` | Stages `resource`, `ipc` | Gamescope/Xwayland shared memory is outside this experiment |
+| X11/Wayland sockets | `GamescopeRuntime.start` and `BionicProgramLauncherComponent.applyGamescopeEnv` | None. The probe is headless | n/a | Must be designed before moving Gamescope |
+| GPU device/sysfs aliases | `GamescopeRuntime.kgslBinds` creates a private DRM/sysfs alias | None. The probe does not touch the GPU | n/a | KGSL/DRM aliases, Vulkan ICD discovery and loader paths are separate work |
+| Child program execution | PRoot's loader intercepts `execve` in the virtual root | The glibc probe calls `fork` + `execve` itself. The child has a relative `PT_INTERP` (`ld-linux-aarch64.so.1`); the supervisor creates a per-session symlink to the packaged loader, so the child starts with the requested working directory | Host test `glibc_success_and_rerun`; device report stage `spawn` | Arbitrary third-party `exec` paths are not transparently supported |
+| Process lifecycle, pause/resume | `BoxRuntime.setPaused` walks `TracerPid` and signals PRoot tracees; `GuestProgramLauncherComponent` kills by PID lists | BNL owns one process group rooted at the probe. `setpgid`, `PR_SET_PDEATHSIG`, a Unix control socket, and a session `flock` cover this limited graph. Pause/resume is intentionally not implemented | Host tests `timeout_kills_the_session`, `manager_death_stops_the_probe_and_child`, `busy_session_rejects_a_second_run` | Wine pause/resume still depends on the existing PRoot tracee sweep |
+| Loader and library environment | `GlibcProgramLauncherComponent` builds `LD_LIBRARY_PATH`, `LD_PRELOAD`, `PATH`, imagefs paths | BNL clears the environment and sets only its own variables, `TMPDIR`, and glibc `LD_LIBRARY_PATH`. No inherited `LD_PRELOAD` reaches either probe | Report `launch.argv`; host tests | A future runtime must reproduce the real component's required environment explicitly |
+
+`BionicSteamRuntime.start` already launches the installed Android ARM64EC
+Proton `bin/wine` directly; that is the Bionic path, not evidence of glibc
+working. `WindowsProbe.startWine` uses `libburan.so run-in` with its own loader
+environment. Normal `run`/`run-in` replace the runner with `exec`; only the new
+`bnl-run` command stays alive as supervisor. None of those game paths change.
+
+## Packaged artifacts
+
+`bnl/stage.sh` builds and stages these files in `jniLibs/arm64-v8a`:
+
+| File | Role |
+| --- | --- |
+| `libbnl_ld.so` | glibc 2.43 loader from the pinned `linuxfs-r9` archive (SONAME `ld-linux-aarch64.so.1`) |
+| `libbnl_libc.so` | matching glibc C library (SONAME `libc.so.6`) |
+| `libbnl_probe.so` | glibc probe executable; `PT_INTERP` is the relative `libbnl_ld.so` |
+| `libbnl_child.so` | glibc child executable, started by the glibc probe |
+| `libbnl_dso.so` | control DSO loaded with `dlopen` |
+| `libbnl_bionic_probe.so` | Bionic control probe, `PT_INTERP=/system/bin/linker64` |
+| `libbnl_bionic_child.so` | Bionic child |
+| `libbnl_bionic_dso.so` | Bionic control DSO |
+
+The files are real files in the APK native library directory, not extracted
+code in writable application storage. The loader and libc are packaged under
+names ending in `.so` because APK native-library packaging accepts those names;
+their internal SONAMEs remain `ld-linux-aarch64.so.1` and `libc.so.6`. The
+supervisor creates per-session aliases for those SONAMEs, pointing at the files
+in the native library directory. `android:extractNativeLibs="true"` and
+`useLegacyPackaging = true` are already part of the application build. All BNL
+inputs and outputs are linked or copied with `-Wl,-z,max-page-size=16384`;
+`stage.sh` also checks every `LOAD` alignment before accepting the output.
+
+Provenance and hashes are written to `assets/bnl/sources.txt` at build time.
+The glibc license text is `buran/bnl/COPYING.LIB` and is packaged as
+`assets/notices/bnl-glibc.txt`.
+
+## Process and protocol
+
+```
+Gameplay app process
+  └─ libburan.so bnl-run ...                 (Rust supervisor, separate process)
+       └─ glibc loader + libbnl_probe.so      (separate ARM64 glibc process)
+            └─ libbnl_child.so                (exec'd by the glibc probe)
+       └─ Bionic control probe                (separate Bionic process, control run)
+```
+
+The supervisor:
+
+1. Validates the session, ELF machine, executable bits, `PT_INTERP`, and the
+   control DSO type before any `execve`. Staging checks the glibc `DT_NEEDED`
+   entries and segment alignment.
+2. Creates an `AF_UNIX` `SOCK_SEQPACKET` pair. The child end is inherited as
+   `BNL_CONTROL_FD`; the supervisor keeps the other end.
+3. Clears the inherited environment and starts the loader directly (glibc) or
+   the probe directly (Bionic). Neither receives the app's lifetime pipe.
+4. Waits for `ready` with a separate timeout, then for the session with the
+   overall timeout.
+5. Drains stdout and stderr on two threads so a full pipe cannot deadlock the
+   session.
+6. Writes `report.json` atomically. The report contains the actual executable,
+   interpreter, library path, argv, cwd, PID/process group, every stage with
+   duration/errno/detail, exit code or signal, timeout/cancel/control-loss flags,
+   and bounded stdout/stderr tails.
+
+The probe reports these stages on the control socket:
+
+`start`, `identity`, `ready`, `dlopen`, `thread`, `resource`, `spawn`, `ipc`,
+`child_result`, `exit`.
+
+The child checks its `argv`, environment token/marker and working directory,
+then answers `PING` with `PONG <token> <pid> <marker>` and exits with the
+requested code (7 in the real run). The child is a real `execve` from the glibc
+probe; the supervisor does not start it.
+
+Stop guarantees for this limited graph:
+
+- The probe is the process-group leader (`setpgid(0, 0)`).
+- The supervisor sets `PR_SET_PDEATHSIG(SIGKILL)` on the probe.
+- The probe sets `PR_SET_PDEATHSIG(SIGKILL)` on its child.
+- Timeout/cancel sends `SIGKILL` to the probe's process group. The app keeps
+  the runner's stdin pipe open without sending data. Cancel closes the pipe;
+  Android process death closes it too. The supervisor records cancellation and
+  waits for the probe before publishing the report.
+- Closing the control socket makes the probe stop its child and exit.
+- A `flock` in `<session>/.buran.lock` prevents a second run in the same
+  session and is released by the kernel on exit or crash.
+
+This does not make process groups a universal container for arbitrary
+daemonizing descendants. It covers the probe and its direct child only.
+
+## Running from Gameplay
+
+1. Build and install the modern debug variant:
+   ```sh
+   ./gradlew :app:assembleModernDebug
+   adb install -r app/build/outputs/apk/modern/debug/app-modern-debug.apk
+   ```
+2. Open **Settings → System → Debug → Buran Native Loader**.
+3. Select **Run stage 1 probe**. The app runs the Bionic control probe first,
+   then the glibc probe. **Cancel BNL run** closes the lifetime pipe and stops
+   the active probe.
+4. Select **View last BNL report**, or pull it:
+   ```sh
+   adb exec-out run-as app.gameplay.debug cat files/bnl/last-report.json > bnl-stage1.json
+   ```
+
+Expected fields:
+
+- `bionic.ok == true` and `glibc.ok == true`;
+- `glibc.launch.executable` points at the packaged loader (`libbnl_ld.so`);
+- `glibc.launch.interpreter` is `libbnl_ld.so`;
+- `glibc.stages` contains `dlopen`, `thread`, `resource`, `spawn`, `ipc`,
+  `child_result` with `code=7`, and `exit`;
+- the `identity` detail contains `tracer=0`;
+- no `proot` process appears in `ps` for the session.
+
+There is no fallback. A missing file, wrong ELF machine, failed `execve`,
+timeout or non-zero exit is reported as a failure.
+
+## Reproducible build
+
+The normal Buran build stages BNL automatically:
+
+```sh
+./gradlew :buran:prepareRuntime
+```
+
+To build only the BNL artifacts on Linux x86-64:
+
+```sh
+BURAN_BNL_CACHE=$HOME/.cache/buran-gamescope-runtime \
+  bash buran/bnl/stage.sh /tmp/bnl-runtime \
+  "$ANDROID_HOME/ndk/27.3.13750724"
+```
+
+The script downloads the pinned `linuxfs-r9` archive by SHA-256, extracts only
+the glibc loader, libc and headers, cross-builds the probes with NDK clang, and
+runs static ELF/interpreter/dependency/alignment checks. Network access is
+needed only when the archive is not in the cache.
+If `buran/.runtime` already exists, Gradle consumes it rather than preparing a
+new runtime: point your build at an up-to-date runtime from this checkout.
+Staging just the probes does not rebuild the `bnl-run` supervisor.
+
+## Device result (AYN Thor)
+
+Run on 2026-11-29 from an instrumentation process in the installed application
+context (`app.gameplay.bnltest`, a temporary same-source build whose package
+suffix allowed installation beside the already signed `app.gameplay.debug`):
+
+- device: AYN Thor, `kalama`, Android 13, API 33;
+- target SDK: 36; ABI: `arm64-v8a`; page size: 4096;
+- APK SHA-256: `038de22e66cc0d7d5d68942c3e26983f3542bdce185254e2ef544a8725074ec0`;
+- test APK SHA-256: `ee1d2cea213b55adfbdb969db51eda402277dc44ff9af97b8176cfd838a413f3`.
+
+Both probes completed all stages in the same run:
+
+```text
+bionic: start, identity(tracer=0), ready, dlopen(4242), thread(0x5a5a5a5a),
+        resource(46 bytes), spawn(pid), ipc, child_result(code=7), exit
+glibc:  start, identity(tracer=0), ready, dlopen(4242), thread(0x5a5a5a5a),
+        resource(46 bytes), spawn(pid), ipc, child_result(code=7), exit
+```
+
+The glibc launch used:
+
+```text
+/data/app/.../lib/arm64/libbnl_ld.so
+  --library-path /data/user/0/app.gameplay.bnltest/files/bnl/<session>:/data/app/.../lib/arm64
+  --inhibit-cache /data/app/.../lib/arm64/libbnl_probe.so
+```
+
+The child was started by the glibc probe, not by the supervisor. The report
+shows `interpreter=libbnl_ld.so`, `tracer=0`, and no PRoot path. Artifact
+SHA-256 values from the report:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `libburan.so` | `7da72d9b55b576514c2b7aee3ffc515db5c2bdd72f4fdfca4182992b45edd2ac` |
+| `libbnl_ld.so` | `b1f2738bdb51e6419d7062f96c8a44bd68853698dc5ac624fa6ca9f9b03d456d` |
+| `libbnl_libc.so` | `6ab264fb4e8df9942b0fb75b48fcd5c30b2f081d8dfaa6c25d7be1d3fce5b2ab` |
+| `libbnl_probe.so` | `5a2de48219b76c4ba53b21ec850fc5727b8140f1619f2e73141181732d7065f6` |
+| `libbnl_child.so` | `2b2b03666287be50a0dad82acb02c1084832b35b3997b4d299cb4b4c5b2a0456` |
+| `libbnl_dso.so` | `8461e5bb18fa7e18a9e1018f59fe97ab51bda898e54fe8fbdf820ea79f696a37` |
+
+The same run can be repeated with:
+
+```sh
+./gradlew :app:assembleModernDebugAndroidTest
+adb install -r -g app/build/outputs/apk/androidTest/modern/debug/app-modern-debug-androidTest.apk
+adb shell am instrument -w \
+  -e class app.gamenative.bnl.BnlStage1AndroidTest \
+  app.gameplay.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The installed debug package must match the test APK package. The instrumentation
+test calls the same `BnlProbe.run` entry point as the Settings tile.
+
+Not yet verified on this device: 16 KiB page configuration, UI tap on the
+dual-screen shell (the same entry point was verified through instrumentation),
+cancellation from the tile while a session is running, and all error paths on
+device. Those error paths are covered by host tests.
+
+## Host checks performed
+
+```sh
+cd buran/native
+cargo test --locked --test bnl_stage1 -- --test-threads=1
+```
+
+The integration test builds host Bionic-like and glibc-like probes from the
+same C sources and exercises:
+
+- successful glibc and Bionic runs;
+- rerun after a completed run (lock release);
+- a second run while a session is busy;
+- missing probe/artifact;
+- non-ELF probe and wrong ELF machine;
+- missing child executable at `execve` time;
+- non-zero child exit and child signal;
+- readiness/session timeout and process-group cleanup;
+- 1 MiB stdout/stderr flood without a pipe deadlock;
+- manager death leaving no token-bearing probe or child process.
+- manager lifetime pipe closure, a persisted cancellation report, and reuse of
+  the same session directory after cancellation.
+
+These are host checks. They do not prove Android `execve` policy,
+`nativeLibraryDir` extraction, SELinux, or 4 KiB/16 KiB device behavior.
+
+## AYN Thor device procedure and record
+
+Target device: AYN Thor. Record:
+
+- model, Android release, API level, target SDK;
+- `arm64-v8a` and `getconf PAGE_SIZE` (4 KiB or 16 KiB);
+- SHA-256 of `libburan.so`, `libbnl_ld.so`, `libbnl_libc.so`, both probes and
+  both children from `last-report.json`;
+- actual launch argv, interpreter and cwd from the report;
+- every stage result, exit code and duration;
+- whether `ps -A` shows PRoot or a tracer for the probe.
+
+The report includes all hashes and device fields except the exact `getconf`
+value; the page size is in the `identity` stage. If a device is unavailable,
+record that no device result exists. A run on the x86-64 emulator is not a
+substitute for the ARM64 target.
+
+## Next component
+
+Gamescope/Xwayland is the next candidate, but this probe does not close its
+dependencies. Before moving it, verify:
+
+- KGSL/DRM device and sysfs aliases and their access checks;
+- Vulkan ICD discovery and the transitive library set;
+- X11/Wayland sockets and shared memory (`/dev/shm`, `wl_shm`, DRI3 buffers);
+- Xwayland, `xkbcomp`, `gamescopereaper` and other helper `exec` paths;
+- fonts, XKB data and `XDG_RUNTIME_DIR`;
+- readiness and teardown of the graphical session.
+
+If the packaged glibc path fails on the target for a confirmed platform reason,
+compare a Bionic build of the specific component against a small maintained
+shim. Do not hide the failure behind PRoot.

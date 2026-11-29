@@ -25,6 +25,13 @@ ports, import the matching `gameplay-ports` output from the native component bui
 
 The public Gameplay build leaves out Framegen Free.
 
+## BNL stage 1
+
+The native loader experiment is described in [bnl/README.md](bnl/README.md). It
+runs the Bionic control probe and a separate glibc ARM64 probe from **Settings →
+System → Debug → Buran Native Loader**. It is an explicit diagnostic, not part of
+the normal game launch path, and it has no PRoot fallback.
+
 ## Using an existing runtime
 
 For Windows or macOS, or for a local build without the source download caches, prepare the runtime on a Linux x86-64 host from the same checkout and copy the result to `buran/.runtime`. Use the entire directory, including `assets` and `jniLibs`.

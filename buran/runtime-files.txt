@@ -10,6 +10,8 @@ assets/gamescope-host/vulkan.ad07xx.so
 assets/gamescope-runtime/rootfs.tar.zst
 assets/gamescope-runtime/rootfs.tar.zst.sha256
 assets/gamescope-runtime/x11-filesystem.so
+assets/bnl/sources.txt
+assets/notices/bnl-glibc.txt
 assets/notices/DroidDeck-LICENSE.txt
 assets/notices/box-proot-loader32-COPYING.txt
 assets/notices/box-wine-10.0-COPYING.LIB.txt
@@ -35,3 +37,11 @@ jniLibs/arm64-v8a/libburan_vulkan_bridge.so
 jniLibs/arm64-v8a/libdroiddeckwayland.so
 jniLibs/arm64-v8a/libffi.so
 jniLibs/arm64-v8a/libwayland-server.so
+jniLibs/arm64-v8a/libbnl_ld.so
+jniLibs/arm64-v8a/libbnl_libc.so
+jniLibs/arm64-v8a/libbnl_bionic_child.so
+jniLibs/arm64-v8a/libbnl_bionic_dso.so
+jniLibs/arm64-v8a/libbnl_bionic_probe.so
+jniLibs/arm64-v8a/libbnl_child.so
+jniLibs/arm64-v8a/libbnl_dso.so
+jniLibs/arm64-v8a/libbnl_probe.so

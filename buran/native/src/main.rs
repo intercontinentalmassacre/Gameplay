@@ -84,6 +84,56 @@ fn execute(args: &[OsString]) -> io::Result<()> {
                 io::stdin().lock(),
             )
         }
+        [
+            op,
+            mode,
+            session,
+            native,
+            loader,
+            probe,
+            child,
+            dso,
+            resource,
+            token,
+            timeout,
+            ready,
+        ] if op == "bnl-run" => {
+            let mode = buran::bnl::Mode::parse(&mode.to_string_lossy())?;
+            let milliseconds = |value: &OsString| {
+                value
+                    .to_str()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "invalid BNL timeout")
+                    })
+            };
+            let result = buran::bnl::run(buran::bnl::Options {
+                mode,
+                session: Path::new(session).to_path_buf(),
+                native_dir: Path::new(native).to_path_buf(),
+                loader: Path::new(loader).to_path_buf(),
+                probe: Path::new(probe).to_path_buf(),
+                child: Path::new(child).to_path_buf(),
+                dso: Path::new(dso).to_path_buf(),
+                resource: Path::new(resource).to_path_buf(),
+                token: token.to_string_lossy().into_owned(),
+                timeout: std::time::Duration::from_millis(milliseconds(timeout)?),
+                ready_timeout: std::time::Duration::from_millis(milliseconds(ready)?),
+                watch_stdin: std::env::var_os("BNL_WATCH_STDIN").is_some(),
+                test_env: std::env::vars()
+                    .filter(|(name, _)| {
+                        !cfg!(target_os = "android") && name.starts_with("BNL_TEST_")
+                    })
+                    .collect(),
+            });
+            println!("{}", result.message);
+            println!("report={}", result.report.display());
+            if result.ok {
+                Ok(())
+            } else {
+                Err(io::Error::other(result.message))
+            }
+        }
         [op, game, language, bits, scripts @ ..] if op == "game-dependencies" => {
             let bits = bits
                 .to_str()
@@ -140,7 +190,7 @@ fn execute(args: &[OsString]) -> io::Result<()> {
         [op] if op == "probe" => probe(),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS [SCOPE:RELATIVE_PATH ...] | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
+            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran bnl-run MODE SESSION NATIVE LOADER PROBE CHILD DSO RESOURCE TOKEN TIMEOUT_MS READY_TIMEOUT_MS | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS [SCOPE:RELATIVE_PATH ...] | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
         )),
     }
 }

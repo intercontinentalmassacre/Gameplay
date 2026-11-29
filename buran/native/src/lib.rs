@@ -65,6 +65,7 @@ pub fn lock_file(file: &File, nonblocking: bool) -> io::Result<()> {
     }
 }
 
+pub mod bnl;
 pub mod game_dependencies;
 pub mod game_import;
 mod xvfb_pixels;
