@@ -440,9 +440,14 @@ in a helper thread, or make `connect()` fail fast instead of queueing, so
 `steamcompmgr` keeps yielding to the compositor loop and retries. Once a client
 handshake succeeds, `-e bnlX11Client true` turns the probe into an assertion.
 
-Dropping wlroots' `-wm <fd>` argument was tried as a cheaper explanation and changed
-nothing, so the launcher forwards it again. The standalone `bnl-xwayland` diagnostic
-now accepts `BNL_XWAYLAND_EXTRA` (comma separated, dashes optional) and
+Two further findings came out of that debugging. Gamescope imports `stat64`/`lstat64`
+rather than plain `stat`, so the shim maps those as well; without it wlroots aborts with
+`Failed to stat /tmp/.X11-unix` and no display is chosen at all. With the mapping in
+place, Xwayland starts and compiles its keymap, but its X11 sockets only begin accepting
+about 20 seconds later, and a client's setup reply still does not arrive inside the probe
+window. A pre-warmed-display experiment (a helper thread opens the display while the loop
+is free and the shim hands the cached connection to `XOpenDisplay`) was tried and
+reverted: it confirms the long delay but does not complete the handshake.
 `BNL_XWAYLAND_SECOND=1` to add a second `-listenfd`, and instrumented runs on the device
 show that neither `-core` nor `-terminate` nor a second listener stops Xwayland from
 serving X11. The remaining difference is that under Gamescope, Xwayland is a Wayland

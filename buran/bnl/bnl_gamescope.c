@@ -360,6 +360,13 @@ int connect(int descriptor, const void *address, unsigned int length)
         result < 0 ? -errno : 0);
     return result;
 }
+/* wlroots stats and inspects /tmp/.X11-unix before binding there. */
+static void ensure_parent_dir(const char *mapped)
+{
+    mkdir_fn mkdir_call = real_mkdir();
+    if (mkdir_call)
+        (void) mkdir_call(mapped, 0700);
+}
 int access(const char *path, int mode)
 {
     static int (*real_access)(const char *, int);
@@ -371,8 +378,10 @@ int access(const char *path, int mode)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+        ensure_parent_dir(mapped);
         use = mapped;
+    }
     return real_access(use, mode);
 }
 
@@ -387,8 +396,10 @@ int stat(const char *path, void *info)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+        ensure_parent_dir(mapped);
         use = mapped;
+    }
     return real_stat(use, info);
 }
 
@@ -403,8 +414,10 @@ int lstat(const char *path, void *info)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+        ensure_parent_dir(mapped);
         use = mapped;
+    }
     return real_lstat(use, info);
 }
 /*
