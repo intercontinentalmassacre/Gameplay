@@ -43,6 +43,7 @@ extern void *memcpy(void *destination, const void *source, bnl_size_t size);
 extern int *__errno_location(void);
 extern void free(void *pointer);
 extern void _exit(int status) __attribute__((noreturn));
+extern long write(int descriptor, const void *buffer, unsigned long length);
 
 #define errno (*__errno_location())
 #define PATH_LIMIT 108
@@ -62,6 +63,31 @@ typedef int (*bind_fn)(int, const void *, unsigned int);
 static const char *drm_render_node = "/dev/dri/renderD128";
 
 
+/* Opt-in tracing (BNL_TRACE=1) of the socket addresses and their results. */
+static void trace(const char *label, const char *path, int result)
+{
+    static open_fn real_open;
+    const char *dir = getenv("BNL_SHM_DIR");
+    if (!getenv("BNL_TRACE") || !dir || !dir[0])
+        return;
+    if (!real_open)
+        real_open = (open_fn) dlsym(RTLD_NEXT, "open");
+    if (!real_open)
+        return;
+    char name[512];
+    int written = snprintf(name, sizeof(name), "%s/trace.log", dir);
+    if (written < 0 || (bnl_size_t) written >= sizeof(name))
+        return;
+    int descriptor = real_open(name, 1 | 0100 | 02000, 0600);
+    if (descriptor < 0)
+        return;
+    char line[256];
+    int line_length = snprintf(line, sizeof(line), "%s %s = %d\n", label,
+        path && path[0] ? path : path ? "@" : "?", result);
+    if (line_length > 0)
+        (void) write(descriptor, line, (bnl_size_t) line_length);
+    close(descriptor);
+}
 static const char *private_dir(void)
 {
     const char *dir = getenv("BNL_SHM_DIR");
@@ -292,6 +318,95 @@ int bind(int descriptor, const void *address, unsigned int length)
     return real_bind(descriptor, address, length);
 }
 
+int connect(int descriptor, const void *address, unsigned int length)
+{
+    static int (*real_connect)(int, const void *, unsigned int);
+    if (!real_connect)
+        real_connect = (int (*)(int, const void *, unsigned int)) dlsym(RTLD_NEXT, "connect");
+    if (!real_connect) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!address) {
+        int result = real_connect(descriptor, address, length);
+        trace("connect-null", "", result < 0 ? -errno : 0);
+        return result;
+    }
+
+    const struct bnl_sockaddr_un *unix_address = address;
+    if (unix_address->family != AF_UNIX) {
+        int result = real_connect(descriptor, address, length);
+        trace("connect-inet", "", result < 0 ? -errno : 0);
+        return result;
+    }
+
+    char mapped[512];
+    if (rewrite_tmp(unix_address->path, mapped, sizeof(mapped)) == 0) {
+        bnl_size_t path_length = strlen(mapped);
+        if (path_length < PATH_LIMIT) {
+            struct bnl_sockaddr_un rewritten;
+            rewritten.family = AF_UNIX;
+            memcpy(rewritten.path, mapped, path_length + 1);
+            int result = real_connect(
+                descriptor, &rewritten,
+                (unsigned int) (sizeof(unsigned short) + path_length + 1));
+            trace("connect-file", mapped, result < 0 ? -errno : 0);
+            return result;
+        }
+    }
+
+    int result = real_connect(descriptor, address, length);
+    trace("connect-abstract", unix_address->path[0] ? unix_address->path : "@",
+        result < 0 ? -errno : 0);
+    return result;
+}
+int access(const char *path, int mode)
+{
+    static int (*real_access)(const char *, int);
+    if (!real_access)
+        real_access = (int (*)(const char *, int)) dlsym(RTLD_NEXT, "access");
+    if (!real_access) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return real_access(use, mode);
+}
+
+int stat(const char *path, void *info)
+{
+    static int (*real_stat)(const char *, void *);
+    if (!real_stat)
+        real_stat = (int (*)(const char *, void *)) dlsym(RTLD_NEXT, "stat");
+    if (!real_stat) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return real_stat(use, info);
+}
+
+int lstat(const char *path, void *info)
+{
+    static int (*real_lstat)(const char *, void *);
+    if (!real_lstat)
+        real_lstat = (int (*)(const char *, void *)) dlsym(RTLD_NEXT, "lstat");
+    if (!real_lstat) {
+        errno = EINVAL;
+        return -1;
+    }
+    char mapped[512];
+    const char *use = path;
+    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+        use = mapped;
+    return real_lstat(use, info);
+}
 int system(const char *command)
 {
     static int (*real_fork)(void);

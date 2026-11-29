@@ -410,9 +410,18 @@ under the compiled-in `/usr/share/X11/xkb`).
 
 The log now shows Gamescope selecting Turnip, initialising the Wayland backend,
 running the compositor on `gamescope-0`, starting Xwayland through the launcher, and
-`xkbcomp` compiling the keymap. The session is still incomplete:
-`xwm: Can't open display` follows, and Gamescope then restarts Xwayland. Next step is
-making Gamescope's XWM reach the display: verify whether libxcb uses the abstract
-socket or the filesystem path, and make that path visible (the shim maps `/tmp` into
-the session). `pipewire: pw_loop_new failed` is logged before that and is worth
-checking once XWM connects. The PRoot graphics path remains the production one.
+`xkbcomp` compiling the keymap.
+
+The session still stops right after that. The exact site is gamescope's
+`CWaylandServer::on_xwayland_ready`: it runs `dpy = XOpenDisplay(":0")`, and
+`steamcompmgr.cpp` exits with `xwm: Can't open display` when that returns null.
+Instrumented `connect()` calls show the abstract socket path being used successfully
+once (`connect-abstract @ = 0`), so the wlroots side reaches Xwayland, while the
+`XOpenDisplay` connection is the one that fails. The next things to check, in order:
+whether wlroots started Xwayland with an `-auth` file that `XOpenDisplay` cannot read
+(the shim could map `XAUTHORITY` into the session), whether `XOpenDisplay` is called
+before Xwayland accepts its second client, and whether the abstract socket is the only
+one visible to `XOpenDisplay` while libX11 insists on the filesystem path.
+`pipewire: pw_loop_new failed` is logged just before and is worth checking once the X
+connection works. `BNL_TRACE=1` enables the socket trace in `BNL_SHM_DIR/trace.log`.
+The PRoot graphics path remains the production one.

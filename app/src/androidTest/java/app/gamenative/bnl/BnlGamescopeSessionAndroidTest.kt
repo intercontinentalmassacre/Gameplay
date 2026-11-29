@@ -80,6 +80,7 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["TMPDIR"] = session.path
                     environment()["XDG_RUNTIME_DIR"] = session.path
                     environment()["WAYLAND_DISPLAY"] = "wayland-0"
+                    environment()["DISPLAY"] = ":0"
                     environment()["WLR_XWAYLAND"] = session.resolve("xwayland").path
                     environment()["XKB_CONFIG_ROOT"] = root.resolve("usr/share/X11/xkb").path
                     environment()["VK_ICD_FILENAMES"] = icd.path
@@ -89,6 +90,7 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["LD_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
                     environment()["BNL_SHM_DIR"] = session.path
                     environment()["BNL_SESSION"] = session.path
+                    environment()["BNL_TRACE"] = "1"
                     environment()["BNL_LAUNCH_LOADER"] = loader.path
                     environment()["BNL_LAUNCH_LIBS"] = "${session.path}:${root.path}/usr/lib"
                     environment()["BNL_LAUNCH_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
@@ -124,6 +126,7 @@ class BnlGamescopeSessionAndroidTest {
                 texture.release()
             }
         } finally {
+            session.resolve("trace.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLTRACE $it") }
             session.deleteRecursively()
         }
     }
