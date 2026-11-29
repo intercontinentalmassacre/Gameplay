@@ -117,6 +117,8 @@ class BnlGamescopeSessionAndroidTest {
                     assertTrue(output, output.contains("xkbcomp"))
                     assertTrue(output, child.isAlive)
 
+                    dumpProcesses()
+
                     val clientLog = session.resolve("x11-client.log")
                     val clientBinary = File(java.io.File(InstrumentationRegistry.getInstrumentation()
                         .targetContext.applicationInfo.nativeLibraryDir), "libbnl_x11_client.so")
@@ -184,6 +186,37 @@ class BnlGamescopeSessionAndroidTest {
         } else {
             println("BNL X11 abstract probe: missing $probeBinary")
         }
+    }
+    /** Reports the state of Xwayland while the session is up. */
+    private fun dumpProcesses() {
+        val ps = ProcessBuilder("/system/bin/ps", "-A", "-o", "PID,STAT,WCHAN,NAME")
+            .redirectErrorStream(true).start()
+        val text = ps.inputStream.bufferedReader().readText()
+        ps.waitFor()
+        println("BNLPS raw lines=${text.lines().size} head=${text.lines().take(6).joinToString(" | ")}")
+        text.lineSequence()
+            .filter { it.contains("Xwayland", ignoreCase = true) || it.contains("gamescope") || it.contains("libbnl") || it.contains("buran") }
+            .forEach { line ->
+                println("BNLPS $line")
+                val pid = line.trim().split(Regex("\\s+")).firstOrNull()
+                val status = pid?.let { runCatching { File("/proc/$it/status").readText() }.getOrNull() }
+                status?.lineSequence()
+                    ?.filter { it.startsWith("State:") || it.startsWith("Threads:") }
+                    ?.forEach { println("BNLPS   $pid $it") }
+                val wchan = pid?.let { runCatching { File("/proc/$it/wchan").readText() }.getOrNull() }
+                if (wchan != null) println("BNLPS   $pid wchan=$wchan")
+                pid?.let { directory ->
+                    File("/proc/$directory/fd").listFiles()?.sortedBy { it.name }?.forEach { entry ->
+                        val target = runCatching { java.nio.file.Files.readSymbolicLink(entry.toPath()) }.getOrNull()
+                        if (target != null && (target.toString().contains("socket") ||
+                                target.toString().contains("bnl") || target.toString().contains("tmp"))) {
+                            println("BNLPS   fd ${entry.name} -> $target")
+                        }
+                    }
+                    runCatching { File("/proc/$directory/net/unix").readLines() }
+                        .getOrNull()?.filter { it.contains("X11") }?.forEach { println("BNLPS   unix $it") }
+                }
+            }
     }
     private fun stageXwayland(session: File, loader: File, root: File, native: File) {
         val source = root.resolve("usr/bin/Xwayland").readBytes()

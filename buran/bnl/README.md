@@ -426,10 +426,19 @@ session is *not* usable yet. `BnlGamescopeSessionAndroidTest` therefore asserts 
 what is true (Xwayland started, keymap compiled, Gamescope alive) and prints the client
 probe result; `-e bnlX11Client true` turns the probe into an assertion once it passes.
 
-Next step is understanding why Xwayland never reaches its accept loop under wlroots'
-`-listenfd` pairs: inspect its process state while the session runs (state/wchan) and
-compare the argument set with the standalone `bnl-xwayland` diagnostic, which does
-serve X11 connections.
+A process dump during the session narrows this down: Xwayland runs with seven threads,
+sleeps in `do_sys_poll`, and holds both listening sockets (the abstract
+`/tmp/.X11-unix/X0` and the session-mapped file, each with the listen flag and refcount
+2). `/proc/<pid>/net/unix` also shows one connection queued on the abstract socket that
+is never accepted, so Xwayland's main loop never reaches `accept()`.
+
+The likely cause is a deadlock of the two halves: Xwayland is a Wayland client of
+Gamescope and needs the Gamescope loop to answer its startup requests, while
+`steamcompmgr` is blocked inside `XOpenDisplay` waiting for Xwayland. Breaking it means
+making the display connect non-blocking: either run `XOpenDisplay` with a short timeout
+in a helper thread, or make `connect()` fail fast instead of queueing, so
+`steamcompmgr` keeps yielding to the compositor loop and retries. Once a client
+handshake succeeds, `-e bnlX11Client true` turns the probe into an assertion.
 
 What is still missing before this can carry a game: screen capture is unavailable
 because `pipewire: pw_loop_new failed` (the runtime rootfs ships `libpipewire` but no
