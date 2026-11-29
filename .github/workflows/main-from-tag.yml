@@ -1,4 +1,4 @@
-name: main follows the latest release tag
+name: Release updates main and writes the changelog
 
 on:
   push:
@@ -11,23 +11,65 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: main-from-tag
+  group: release-main
   cancel-in-progress: false
 
 jobs:
-  promote:
+  publish:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Point main at the tagged commit
+      - name: Point main at the release and prepend its changelog entry
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           git fetch --tags --force origin
-          sha=$(git rev-parse "$TAG^{commit}")
-          git push --force origin "$sha:refs/heads/main"
+          git fetch origin main
+          version=${TAG#v}
+          date=$(git log -1 --format=%cs "$TAG")
+          previous=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+
+          git checkout -B main "$TAG"
+          if git cat-file -e origin/main:CHANGELOG.md 2>/dev/null; then
+            git checkout origin/main -- CHANGELOG.md
+            git show origin/main:CHANGELOG.md | sed '1,4d' > /tmp/previous-changelog.md
+          else
+            : > /tmp/previous-changelog.md
+          fi
+
+          {
+            printf '# Changelog\n\nAll notable changes to Gameplay are documented here.\n\n'
+            printf '## %s — %s\n\n' "$version" "$date"
+            if [ -n "$previous" ]; then
+              git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
+            else
+              printf -- '- Initial release.\n'
+            fi
+            printf '\n'
+            cat /tmp/previous-changelog.md
+          } > CHANGELOG.tmp
+          mv CHANGELOG.tmp CHANGELOG.md
+
+          git add CHANGELOG.md
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Release $version: publish main and changelog"
+
+          if git push --force origin main; then
+            echo "main now points at $TAG with the $version changelog entry."
+            exit 0
+          fi
+
+          echo "::warning::main rejected the direct release update; opening a pull request instead."
+          branch="release/$TAG"
+          git push --force origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "Release $version" \
+            --body "Release $version from working-builds. The generated release notes are in CHANGELOG.md on this branch."

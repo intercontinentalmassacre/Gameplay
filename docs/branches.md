@@ -5,25 +5,43 @@ changes have reached `working-builds`.
 
 | Branch | Purpose | Who writes it |
 |---|---|---|
-| `main` | Always the commit of the latest release tag | Only [`main-from-tag.yml`](../.github/workflows/main-from-tag.yml), on tag push |
+| `main` | The latest published release, plus the generated changelog entry for it | Only [`main-from-tag.yml`](../.github/workflows/main-from-tag.yml) |
 | `working-builds` | Release branch; every change lands here first | Pull requests and direct pushes |
 | `nightly` | Rolling copy of every change; always the tip of `working-builds` | Only [`nightly.yml`](../.github/workflows/nightly.yml) |
 
 ## Flow
 
-1. Work goes to `working-builds` (through a pull request; `pluvia-pr-check.yml` runs
-   there). Nothing is pushed to `main` or `nightly` by hand.
+1. Work goes to `working-builds` through a pull request; `pluvia-pr-check.yml` runs
+   there. Nothing is pushed to `main` or `nightly` by hand.
 2. Every push to `working-builds` fast-forwards `nightly` to the same commit, so
    `nightly` always carries all changes.
-3. A release is a `v*` tag on a commit from `working-builds` (see
-   [Updates and releases](../README.md#updates-and-releases)). Pushing the tag builds
-   the signed APK and, in the same run, points `main` at the tagged commit.
+3. A release starts with a `v*` tag on a commit from `working-builds` (see
+   [Updates and releases](../README.md#updates-and-releases)). Two workflows run:
+   - `release.yml` builds and publishes the signed APK;
+   - `main-from-tag.yml` moves `main` to the tagged commit and prepends a changelog
+     entry for everything since the previous tag.
+
+## Release changelog
+
+`main-from-tag.yml` writes `## <version> — <date>` into `CHANGELOG.md` with one bullet
+per non-merge commit between the previous tag and the new one, then keeps every older
+entry below it. The entry is committed on `main` together with the release, so the
+published branch always explains what shipped.
+
+The generated list is a starting point: the curated wording, grouping and omissions of
+a release are edited by hand in `CHANGELOG.md` when the tag is prepared. Generate the
+entry locally the same way if you publish a tag from a fork:
+
+```sh
+previous=$(git describe --tags --abbrev=0 "$TAG^")
+git log --no-merges --reverse --pretty='- %s' "$previous..$TAG"
+```
 
 ## Notes
 
 - `main` is force-updated because tags are cut from `working-builds`, whose history is
-  not always linear. Branch protection on `main` must allow force pushes from the
-  workflow, or the `main-from-tag.yml` run fails without changing anything.
+  not always linear. Branch protection on `main` must allow the workflow to push;
+  otherwise the run opens a `release/<tag>` pull request instead and says so in the log.
 - `nightly` is fast-forward only. If a commit lands on `nightly` directly, the mirror
   run leaves `nightly` untouched and reports it instead of overwriting the commit.
 - Tagged builds are reproduced from the tag, never from a branch tip.
