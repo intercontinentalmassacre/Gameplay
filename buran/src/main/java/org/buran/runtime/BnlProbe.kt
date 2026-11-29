@@ -55,7 +55,7 @@ object BnlProbe {
     /** Stops the supervisor. Its probe and direct child are stopped by PDEATHSIG + the session process group. */
     fun cancel() {
         cancelled = true
-        current?.destroy()
+        current?.let { runCatching { it.outputStream.close() } }
     }
 
     fun run(context: Context): Result = synchronized(lock) {
@@ -113,11 +113,6 @@ object BnlProbe {
             writeReport(session, report)
             return ModeResult(mode, false, "missing packaged artifacts: ${missing.joinToString()}", report, session)
         }
-        if (!runner.isFile) {
-            val report = failureReport(mode, session, "libburan.so is missing")
-            writeReport(session, report)
-            return ModeResult(mode, false, "libburan.so is missing", report, session)
-        }
 
         val loader = when (mode) {
             Mode.BIONIC -> File(native, "libbnl_bionic_probe.so")
@@ -144,12 +139,16 @@ object BnlProbe {
         var process: Process? = null
         var failure: String? = null
         try {
-            process = ProcessBuilder(command)
+            process = ProcessBuilder(command).apply {
+                environment().clear()
+                environment()["BNL_WATCH_STDIN"] = "1"
+            }
                 .directory(session)
                 .redirectOutput(stdout)
                 .redirectError(stderr)
                 .start()
             current = process
+            if (cancelled) process.outputStream.close()
             val finished = process.waitFor(TIMEOUT_MS + 10_000, TimeUnit.MILLISECONDS)
             if (!finished) {
                 process.destroyForcibly()
@@ -160,6 +159,7 @@ object BnlProbe {
             failure = error.message ?: error.javaClass.simpleName
         } finally {
             current = null
+            process?.let { runCatching { it.outputStream.close() } }
             if (process?.isAlive == true) process.destroyForcibly()
         }
 

@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +10,28 @@ use std::time::{Duration, Instant};
 use buran::bnl::{self, Mode, Options};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn xwayland_requires_private_socket_directory_and_cleans_failed_exec() {
+    let fixture = Fixture::new();
+    let session = fixture.session();
+    let missing = fixture.root.join("missing-loader");
+    fs::set_permissions(&session, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        bnl::xwayland(&session, &missing, &fixture.root)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    fs::set_permissions(&session, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        bnl::xwayland(&session, &missing, &fixture.root)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(!session.join("x11.sock").exists());
+}
 
 struct Fixture {
     root: PathBuf,
@@ -114,6 +137,7 @@ impl Fixture {
             timeout: Duration::from_secs(10),
             ready_timeout: Duration::from_secs(5),
             test_env: Vec::new(),
+            watch_stdin: false,
         }
     }
 }
@@ -327,6 +351,15 @@ fn flooded_output_is_drained() {
 
 #[test]
 fn manager_death_stops_the_probe_and_child() {
+    manager_disconnect(false);
+}
+
+#[test]
+fn manager_pipe_cancels_and_releases_the_session() {
+    manager_disconnect(true);
+}
+
+fn manager_disconnect(close_pipe: bool) {
     let fixture = Fixture::new();
     let session = fixture.session();
     let token = "managerdeathtoken";
@@ -348,6 +381,12 @@ fn manager_death_stops_the_probe_and_child() {
         .arg("10000")
         .env("BNL_TEST_CHILD_HOLD_MS", "10000")
         .env("BNL_TEST_CHILD_READY_FILE", &ready)
+        .stdin(if close_pipe {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .envs(close_pipe.then_some(("BNL_WATCH_STDIN", "1")))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -358,7 +397,11 @@ fn manager_death_stops_the_probe_and_child() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(ready.is_file(), "the child never reached its test marker");
-    child.kill().unwrap();
+    if close_pipe {
+        drop(child.stdin.take());
+    } else {
+        child.kill().unwrap();
+    }
     child.wait().unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -367,6 +410,14 @@ fn manager_death_stops_the_probe_and_child() {
     }
     let remaining = processes_containing(token.as_bytes());
     assert!(remaining.is_empty(), "token still present in {remaining:?}");
+    if close_pipe {
+        assert!(
+            fs::read_to_string(session.join("report.json"))
+                .unwrap()
+                .contains("\"cancelled\": true")
+        );
+        assert!(bnl::run(fixture.options(Mode::Glibc, &session, token)).ok);
+    }
 }
 
 #[test]

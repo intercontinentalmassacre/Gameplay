@@ -8,6 +8,7 @@ ndk=${2:?Usage: stage.sh OUTPUT NDK}
 script=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$script/../native/bnl" && pwd)
 cache=${BURAN_BNL_CACHE:-${BURAN_GAMESCOPE_CACHE:-"${XDG_CACHE_HOME:-$HOME/.cache}/buran-gamescope-runtime"}}
+mkdir -p "$cache"
 work=$(mktemp -d "$cache/.stage.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT
 

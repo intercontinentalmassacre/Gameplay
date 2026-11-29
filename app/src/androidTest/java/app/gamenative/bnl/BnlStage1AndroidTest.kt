@@ -1,6 +1,7 @@
 package app.gamenative.bnl
 
 import android.content.Context
+import app.gamenative.BuildConfig
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
@@ -18,8 +19,7 @@ import org.junit.runner.RunWith
 class BnlStage1AndroidTest {
     @Test
     fun runsBionicControlAndGlibcProbe() {
-        val available = runCatching { Class.forName("org.buran.runtime.BnlProbe") }.isSuccess
-        assumeTrue("BNL is available in modern builds only", available)
+        assumeTrue("BNL is available in modern builds only", BuildConfig.MODERN_ANDROID)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val type = Class.forName("org.buran.runtime.BnlProbe")
         val instance = type.getField("INSTANCE").get(null)

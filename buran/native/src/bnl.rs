@@ -7,8 +7,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -16,6 +17,62 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHILD_EXIT: i32 = 7;
 const TAIL_BYTES: u64 = 8192;
+
+/// Diagnostic only: Xwayland inherits one private listener instead of opening /tmp sockets.
+pub fn xwayland(session: &Path, loader: &Path, runtime: &Path) -> io::Result<()> {
+    if [session, loader, runtime]
+        .iter()
+        .any(|path| !path.is_absolute())
+        || !session.is_dir()
+        || session.metadata()?.permissions().mode() & 0o777 != 0o700
+    {
+        return Err(invalid(
+            "Xwayland requires absolute paths and a private session directory",
+        ));
+    }
+    let socket = session.join("x11.sock");
+    let listener = UnixListener::bind(&socket)?;
+    let fd = listener.as_raw_fd();
+    // SAFETY: the listener owns this descriptor for the rest of the function;
+    // only this controlled listener is intentionally inherited across exec.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } < 0 {
+        let error = io::Error::last_os_error();
+        let _ = fs::remove_file(socket);
+        return Err(error);
+    }
+    let error = Command::new(loader)
+        .env_clear()
+        .env("LANG", "C")
+        .env("XDG_RUNTIME_DIR", session)
+        .env("WAYLAND_DISPLAY", "wayland-0")
+        .env("TMPDIR", session)
+        .current_dir(session)
+        .arg("--library-path")
+        .arg(env_library_path(session, &runtime.join("usr/lib")))
+        .arg("--inhibit-cache")
+        .arg(runtime.join("usr/bin/Xwayland"))
+        .args([
+            ":99",
+            "-rootless",
+            "-shm",
+            "-nolock",
+            "-listenfd",
+            &fd.to_string(),
+            "-displayfd",
+            "1",
+            "-auth",
+        ])
+        .arg(session.join("Xauthority"))
+        .arg("-xkbdir")
+        .arg(runtime.join("usr/share/X11/xkb"))
+        .exec();
+    let _ = fs::remove_file(socket);
+    Err(error)
+}
+
+fn env_library_path(first: &Path, second: &Path) -> String {
+    format!("{}:{}", first.display(), second.display())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -55,6 +112,7 @@ pub struct Options {
     pub token: String,
     pub timeout: Duration,
     pub ready_timeout: Duration,
+    pub watch_stdin: bool,
     pub test_env: Vec<(String, String)>,
 }
 
@@ -176,6 +234,7 @@ impl Report {
 pub fn run(options: Options) -> RunResult {
     let mut report = Report::new(&options);
     let report_path = options.session.join("report.json");
+    let mut session_lock = None;
     let run = (|| -> io::Result<()> {
         if !options.session.is_absolute()
             || !options.native_dir.is_absolute()
@@ -206,6 +265,7 @@ pub fn run(options: Options) -> RunResult {
             }
             return Err(error);
         }
+        session_lock = Some(lock);
 
         check_elf(&options.probe, options.mode, "probe")?;
         let child_elf = check_elf(&options.child, options.mode, "child")?;
@@ -291,11 +351,7 @@ pub fn run(options: Options) -> RunResult {
         control.set_read_timeout(Some(Duration::from_millis(100)))?;
         control.set_write_timeout(Some(Duration::from_millis(1000)))?;
 
-        let library_path = format!(
-            "{}:{}",
-            options.session.display(),
-            options.native_dir.display()
-        );
+        let library_path = env_library_path(&options.session, &options.native_dir);
         let mut command = if options.mode == Mode::Glibc {
             let mut command = Command::new(&options.loader);
             command
@@ -381,6 +437,13 @@ pub fn run(options: Options) -> RunResult {
         let mut buffer = [0_u8; 8192];
         let mut last_control = Instant::now();
         loop {
+            if options.watch_stdin && stdin_closed() {
+                report.cancelled = true;
+                report.stage("cancel", "fail", None, "manager closed the lifetime pipe");
+                kill_group(child.id() as i32);
+                report.status = Some(child.wait()?);
+                break;
+            }
             if let Some(status) = child.try_wait()? {
                 report.status = Some(status);
                 // Drain the final messages the probe wrote before exit.
@@ -508,12 +571,26 @@ pub fn run(options: Options) -> RunResult {
             .unwrap_or_else(|| "the BNL probe did not complete".to_owned());
         format!("{} probe failed: {detail}", report.mode.name())
     };
-    let _ = write_report(&report, &report_path);
+    if session_lock.is_some() {
+        let _ = write_report(&report, &report_path);
+    }
     RunResult {
         ok,
         report: report_path,
         message,
     }
+}
+
+fn stdin_closed() -> bool {
+    let mut fd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: fd is a live stack object passed for a non-blocking check. The
+    // manager owns the write end; no data is sent, only closure signals stop.
+    let count = unsafe { libc::poll(&mut fd, 1, 0) };
+    count > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
 }
 
 fn close(fd: i32) {

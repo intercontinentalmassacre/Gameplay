@@ -30,6 +30,7 @@ import app.gamenative.ui.theme.settingsTileColorsDebug
 import com.alorma.compose.settings.ui.SettingsGroup
 import app.gamenative.ui.component.settings.SettingsMenuLink
 import app.gamenative.ui.component.settings.SettingsSwitch
+import app.gamenative.BuildConfig
 import app.gamenative.PrefManager
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.theme.settingsTileColorsAlt
@@ -287,7 +288,7 @@ fun SettingsGroupDebug() {
         )
     }
 
-    SettingsGroup(title = { Text("Buran Native Loader") }) {
+    if (BuildConfig.MODERN_ANDROID) SettingsGroup(title = { Text("Buran Native Loader") }) {
         val bnlReport = if (isPreview) null else BnlDebugBridge.reportFile(context)
         SettingsMenuLink(
             colors = settingsTileColors(),
@@ -322,7 +323,7 @@ fun SettingsGroupDebug() {
             SettingsMenuLink(
                 colors = settingsTileColorsDebug(),
                 title = { Text("Cancel BNL run") },
-                subtitle = { Text("Stop the supervisor and its probe process group") },
+                subtitle = { Text("Stop the probe and its child") },
                 onClick = { BnlDebugBridge.cancel() },
             )
         }
