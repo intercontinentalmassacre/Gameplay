@@ -42,12 +42,14 @@ internal object BuranSteamClientHost {
 
     private class PreparedGuest(val bundle: Bundle, val projectionAlias: Pair<File, File>?)
 
-    private data class SteamProton(val version: String, val wine: File, val helper: File?)
+    private data class SteamProton(val version: String, val wine: File, val helper: File?, val bridgeRoot: File? = null)
 
     private fun selectProton(context: Context, container: Container?): SteamProton {
         val configured = BuranInstalledProton.configuredVersion(container)
         val major = configured?.substringAfter("proton-")?.substringBefore('.')?.toIntOrNull()
         if (configured != null && major != null) {
+            val selectedWine = BuranInstalledProton.resolve(context, configured)
+                ?: error(context.getString(R.string.buran_proton_not_installed, configured))
             val pattern = Regex("proton-$major\\.[0-9.]+(?:-[0-9]+)?-arm64ec(?:-[0-9]+)?")
             val shared = context.filesDir.resolve("imagefs_shared/proton").list().orEmpty().toList()
             val contents = ContentsManager(context).also { it.syncContents() }
@@ -61,10 +63,12 @@ internal object BuranSteamClientHost {
                 val library = wine.resolve("lib/wine")
                 val helper = library.resolve("i386-windows/steam.exe")
                 if (hasInstalledSteamKit(wine, library, helper)) {
-                    Timber.i("Buran Steam client uses installed Proton %s (configured %s)", version, configured)
-                    return SteamProton(version, wine, helper)
+                    Timber.i("Buran Steam client uses Proton %s with Steam components from %s", configured, version)
+                    return SteamProton(configured, selectedWine, helper, library.takeIf { wine != selectedWine })
                 }
             }
+            if (major == 10) return SteamProton(configured, selectedWine, null)
+            error(context.getString(R.string.buran_steam_client_unavailable))
         }
         val wine = BuranInstalledProton.resolve(context, PROTON_ID)
             ?: error(context.getString(R.string.buran_steam_client_unavailable))
@@ -136,8 +140,21 @@ internal object BuranSteamClientHost {
                     }
                 }
                 staging
-            } else {
+            } else if (libraryNames.all { imageFs.libDir.resolve(it).isFile }) {
                 imageFs.libDir
+            } else {
+                val staging = workspace.resolve("android").apply { mkdir() }
+                val installed = TarCompressorUtils.extractWithoutLinks(TarCompressorUtils.Type.ZSTD,
+                    imageFs.filesDir.resolve("steam-androidarm64-20260709.tzst"), staging) { entry, size ->
+                    val relative = entry.toPath().normalize()
+                    val name = entry.name
+                    if (name in libraryNames && relative == staging.resolve("usr/lib/$name").toPath() &&
+                        size in 1..128L * 1024 * 1024) staging.resolve(name) else null
+                }
+                check(installed && libraryNames.all { staging.resolve(it).length() > 0 }) {
+                    context.getString(R.string.buran_steam_client_unavailable)
+                }
+                staging
             }
             val lib = File(libDir, "libsteamclient.so").takeIf { it.isFile && it.canRead() }
                 ?: error(context.getString(R.string.buran_steam_client_unavailable))
@@ -229,7 +246,13 @@ internal object BuranSteamClientHost {
         check(guestLib.canonicalFile.toPath().startsWith(wineRoot.toPath())) {
             context.getString(R.string.buran_steam_client_unavailable)
         }
-        if (proton.helper == null && packagedBridge) {
+        if (proton.bridgeRoot != null) {
+            for (name in bridges) {
+                val target = guestLib.resolve(name)
+                check(target.parentFile.canonicalFile.toPath().startsWith(wineRoot.toPath()))
+                Files.copy(proton.bridgeRoot.resolve(name).toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } else if (proton.helper == null && packagedBridge) {
             for (name in bridges) {
                 val target = guestLib.resolve(name)
                 check(target.parentFile.canonicalFile.toPath().startsWith(wineRoot.toPath()))

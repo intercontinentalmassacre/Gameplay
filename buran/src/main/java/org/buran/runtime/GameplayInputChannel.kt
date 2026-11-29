@@ -101,7 +101,9 @@ internal class GameplayInputChannel(private val acceptsInput: () -> Boolean) : A
         setFpsLimit: (Int) -> Unit,
         setPerformanceHud: (Bundle) -> Unit,
         setMangoHud: (Boolean) -> Unit,
-        setFramegen: (Boolean) -> Unit,
+        setFramegen: (Int) -> Unit,
+        setScaling: (String) -> Unit,
+        setPhysicalController: (Bundle?) -> Unit,
     ): ResultReceiver = object : ResultReceiver(handler) {
         override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
             if (closed) return
@@ -121,7 +123,13 @@ internal class GameplayInputChannel(private val acceptsInput: () -> Boolean) : A
                 }
                 12 -> if (resultData?.containsKey("enabled") == true) setPerformanceHud(resultData)
                 13 -> if (resultData?.containsKey("enabled") == true) setMangoHud(resultData.getBoolean("enabled"))
-                14 -> if (resultData?.containsKey("enabled") == true) setFramegen(resultData.getBoolean("enabled"))
+                14 -> resultData?.let { data ->
+                    if (data.containsKey("framegenMultiplier")) {
+                        data.getInt("framegenMultiplier").takeIf { it in listOf(1, 2, 4, 6) }?.let(setFramegen)
+                    } else if (data.containsKey("enabled")) setFramegen(if (data.getBoolean("enabled")) 2 else 1)
+                }
+                15 -> resultData?.getString("scalingMode")?.let(setScaling)
+                16 -> if (resultData != null) setPhysicalController(resultData.getBundle(GAMEPLAY_PHYSICAL_CONTROLLER))
                 else -> {
                     if (!active || !acceptsInput() || resultData == null) return
                     when (resultCode) {

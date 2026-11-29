@@ -1,6 +1,6 @@
 package org.buran.runtime
 
-import android.os.Bundle
+import android.content.Context
 import java.io.File
 
 internal class SteamInstallDependencies private constructor(
@@ -52,9 +52,18 @@ internal class SteamInstallDependencies private constructor(
             val views = registryViews(step.key, is64Bit = true)
             fun registry(view: String?, vararg args: String) =
                 command(directory, listOf("reg") + args + listOfNotNull(view), output, 30)
-            fun markerPresent() = views.any { view ->
-                registry(view, "query", step.key, "/v", step.valueName) == 0 &&
-                    (DWORD.find(output.readText())?.groupValues?.get(1)?.toLongOrNull(16) ?: 0) >= step.minimum
+            // Wine's reg does not always honour /reg:32, so also query the redirected key directly.
+            val keys = buildList {
+                add(step.key)
+                if (step.key.startsWith("HKLM\\Software\\", ignoreCase = true)) {
+                    add("HKLM\\Software\\Wow6432Node\\" + step.key.substring("HKLM\\Software\\".length))
+                }
+            }
+            fun markerPresent() = keys.any { key ->
+                (views + listOf<String?>(null)).any { view ->
+                    registry(view, "query", key, "/v", step.valueName) == 0 &&
+                        (DWORD.find(output.readText())?.groupValues?.get(1)?.toLongOrNull(16) ?: 0) >= step.minimum
+                }
             }
             if (markerPresent() || verifiedInstalled(step.file)) {
                 android.util.Log.d("BuranSteamDeps", "Already installed for this prefix: ${step.file.name}")
@@ -94,11 +103,15 @@ internal class SteamInstallDependencies private constructor(
         }
     }
 
+    fun legacyShaderLibraries(prefix: File, bits: Int): List<String> =
+        steps.filter { it.file.name.equals("dxsetup.exe", true) }
+            .flatMap { LegacyShaderLibraries.install(it.file.parentFile, prefix, bits) }.distinct()
+
     fun usesDirectory(directory: File): Boolean =
         steps.any { it.file.toPath().startsWith(directory.toPath()) }
 
     companion object {
-        const val EXTRA = "buranSteamDependencies"
+        private const val MAX_PLAN_BYTES = 2 * 1024 * 1024
         private val DWORD = Regex("""REG_DWORD\s+0x([0-9a-f]+)""", RegexOption.IGNORE_CASE)
 
         internal fun registryViews(key: String, is64Bit: Boolean): List<String?> = when {
@@ -112,41 +125,58 @@ internal class SteamInstallDependencies private constructor(
                 (value.length == 2 || value[2] == '/' || value[2] == '\\')
             ) gameDirectory + value.drop(2).replace('/', '\\') else value
 
-        @Suppress("DEPRECATION")
-        fun resolve(bundle: Bundle?, request: ExternalWindowsLaunch): SteamInstallDependencies? {
-            if (bundle == null || request.steamAppId == null) return null
-            val game = request.directory.canonicalFile
-            val shared = game.parentFile?.resolve("Steamworks Shared")?.canonicalFile?.takeIf {
-                it.parentFile == game.parentFile && it.isDirectory
+        /** Derives the plan from the installed files through the Buran native helper. */
+        fun resolve(context: Context, game: File, bits: Int, scripts: List<String>): SteamInstallDependencies? {
+            val binary = File(context.applicationInfo.nativeLibraryDir, "libburan.so")
+            if (!binary.isFile) return null
+            val text = try {
+                // shortcut: Buran has no Wine locale setting, so scripts keep their English defaults.
+                val process = ProcessBuilder(
+                    listOf(binary.path, "game-dependencies", game.path, "english", bits.toString()) + scripts,
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { reader -> reader.readText() }
+                if (process.waitFor() == 0 && output.length <= MAX_PLAN_BYTES) output else null
+            } catch (error: Exception) {
+                android.util.Log.w("BuranDeps", "Could not resolve game dependencies", error)
+                null
+            } ?: return null
+            val root = runCatching { game.canonicalFile.toPath() }.getOrNull() ?: return null
+            val shared = runCatching {
+                root.parent?.resolve("Steamworks Shared")?.toFile()?.canonicalFile?.takeIf {
+                    it.parentFile?.toPath() == root.parent && it.isDirectory
+                }
+            }.getOrNull()
+            val steps = mutableListOf<Step>()
+            val registry = mutableListOf<Registry>()
+            for (line in text.lineSequence()) {
+                val fields = line.split('\t')
+                when (fields.firstOrNull()) {
+                    "S" -> {
+                        if (fields.size < 6) continue
+                        val file = runCatching { File(fields[1]).canonicalFile }.getOrNull() ?: continue
+                        val inside = file.toPath().startsWith(root) ||
+                            shared?.let { file.toPath().startsWith(it.toPath()) } == true
+                        val arguments = fields.drop(6)
+                        val minimum = fields[4].toIntOrNull() ?: continue
+                        if (!inside || !file.isFile || fields[5].toIntOrNull() != arguments.size ||
+                            fields[2].isEmpty() || fields[3].isEmpty() ||
+                            listOf(fields[2], fields[3]).any { value -> value.any(Char::isISOControl) }
+                        ) continue
+                        steps += Step(file, arguments, fields[2], fields[3], minimum)
+                    }
+                    "R" -> {
+                        if (fields.size != 5 || fields[3] !in setOf("REG_SZ", "REG_DWORD") ||
+                            !fields[1].startsWith("HKLM\\") && !fields[1].startsWith("HKCU\\") ||
+                            fields[2].isEmpty() || fields.drop(1).any { value -> value.any(Char::isISOControl) }
+                        ) continue
+                        registry += Registry(fields[1], fields[2], fields[3], fields[4])
+                    }
+                }
             }
-            val steps = bundle.getParcelableArrayList<Bundle>("steps").orEmpty().take(64).mapNotNull {
-                val file = File(it.getString("executable") ?: return@mapNotNull null).canonicalFile
-                if (!file.isFile || ':' in file.path ||
-                    (!file.toPath().startsWith(game.toPath()) && shared?.let { dir ->
-                        file.toPath().startsWith(dir.toPath())
-                    } != true)
-                ) return@mapNotNull null
-                val args = it.getStringArrayList("arguments").orEmpty()
-                val key = it.getString("marker").orEmpty()
-                val keyPath = key.substringBeforeLast('\\')
-                val name = key.substringAfterLast('\\')
-                if (keyPath == key || !keyPath.startsWith("HKLM\\") && !keyPath.startsWith("HKCU\\") ||
-                    name.isBlank() || (args + listOf(key, file.path)).any { value -> value.any(Char::isISOControl) } ||
-                    file.extension.lowercase() !in setOf("exe", "msi", "bat")
-                ) return@mapNotNull null
-                Step(file, args, keyPath, name, it.getInt("markerValue").coerceAtLeast(1))
+            steps.take(64).forEach {
+                android.util.Log.d("BuranDeps", "plan ${it.file.name} marker=${it.key} /v ${it.valueName} min=${it.minimum}")
             }
-            val registry = bundle.getParcelableArrayList<Bundle>("registry").orEmpty().take(128).mapNotNull {
-                val key = it.getString("key").orEmpty()
-                val name = it.getString("name").orEmpty()
-                val type = it.getString("type").orEmpty()
-                val value = it.getString("value").orEmpty()
-                if ((!key.startsWith("HKLM\\") && !key.startsWith("HKCU\\")) ||
-                    type !in setOf("REG_SZ", "REG_DWORD") || listOf(key, name, value).any { it.any(Char::isISOControl) }
-                ) return@mapNotNull null
-                Registry(key, name, type, value)
-            }
-            return SteamInstallDependencies(steps, registry).takeUnless { it.isEmpty }
+            return SteamInstallDependencies(steps.take(64), registry.take(128)).takeUnless { it.isEmpty }
         }
     }
 }

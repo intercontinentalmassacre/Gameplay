@@ -21,12 +21,14 @@ internal fun wineFailure(program: String, exitCode: Int, log: File): String {
     if (kernelError != null) {
         return "Wine не смог загрузить системную библиотеку kernel32.dll.\n$summary\n${kernelError.take(300)}"
     }
-    val useful = lines.filterNot {
-        it.contains("NTSync blocked by PROTON_NO_NTSYNC", ignoreCase = true) ||
-            it.contains("client falls back to ESync", ignoreCase = true) ||
-            it.contains("NTSync skipped, client uses ESync", ignoreCase = true)
+    // Wine uses error-level logging for recoverable diagnostics. Show only explicit failure messages.
+    val diagnostic = lines.lastOrNull {
+        it.startsWith("wine: Unhandled exception", ignoreCase = true) ||
+            it.startsWith("Unhandled exception:", ignoreCase = true) ||
+            it.startsWith("Trace/breakpoint trap", ignoreCase = true) ||
+            it.startsWith("Fatal signal ", ignoreCase = true) ||
+            (it.contains(":err:module:LdrInitializeThunk ", ignoreCase = true) &&
+                it.contains("failed, status c0000135", ignoreCase = true))
     }
-    val diagnostic = useful.lastOrNull { it.contains(":err:") || it.startsWith("wine:", ignoreCase = true) }
-        ?: useful.lastOrNull()
     return if (diagnostic == null) summary else "$summary\n${diagnostic.take(360)}"
 }

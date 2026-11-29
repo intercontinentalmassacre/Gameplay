@@ -1011,7 +1011,7 @@ Ubuntu RootFs - releases.ubuntu.com/focal</string>
     <string name="second_screen_restart_game">Перезапустить игру</string>
     <string name="second_screen_restart_confirm">Перезапустить игру? Несохранённый прогресс будет потерян.</string>
     <string name="second_screen_buran_unavailable">Недоступно в Buran</string>
-    <string name="second_screen_buran_unavailable_details">Графические эффекты и LSFG, редактирование и переназначение управления, радиальное и системное меню, достижения и приглашения Steam, диспетчер задач и настройки контейнера.</string>
+    <string name="second_screen_buran_unavailable_details">Экранный контроллер и его редактор, тип отображения DirectInput и переключение подсистемы контроллера Winlator, радиальное и системное меню, графические эффекты и LSFG, достижения и приглашения Steam, диспетчер задач и настройки контейнера.</string>
     <string name="second_screen_buran_missing_capabilities">В этой версии также недоступны: %1$s.</string>
     <string name="second_screen_open_menu">Открыть меню</string>
     <string name="second_screen_tab_game">Игра</string>
@@ -1672,12 +1672,15 @@ Ubuntu RootFs - releases.ubuntu.com/focal</string>
     <string name="option_edit_container">Редактировать контейнер</string>
     <string name="local_runtime_title">Среда запуска</string>
     <string name="buran_wine_desktop">Рабочий стол Wine</string>
-    <string name="buran_framegen_2x">Генерация кадров 2×</string>
+    <string name="buran_framegen">Генерация кадров</string>
+    <string name="buran_framegen_off">Выкл.</string>
     <string name="buran_framegen_unavailable">Недоступно в этом сеансе</string>
     <string name="buran_framegen_pending">Применяется…</string>
     <string name="buran_pulseaudio_unavailable">Buran не удалось запустить PulseAudio.</string>
-    <string name="local_runtime_default">Winlator (по умолчанию)</string>
-    <string name="local_runtime_buran">Buran (встроенная среда)</string>
+    <string name="buran_dxvk_unavailable">Выбранный DXVK %1$s недоступен. Установите эту версию в разделе «Загрузки».</string>
+    <string name="buran_client_offline">Для запуска с клиентом Steam отключите автономный режим в настройках этой игры.</string>
+    <string name="local_runtime_default">Winlator</string>
+    <string name="local_runtime_buran">Buran</string>
     <string name="local_runtime_buran_proton">Buran с установленным Proton</string>
     <string name="local_runtime_buran_proton_version">Buran с %1$s</string>
     <string name="local_runtime_buran_proton_description">Использовать установленный Proton ARM64EC для Android, выбранный в настройках контейнера. Префикс Wine для Buran хранится отдельно.</string>
@@ -2421,6 +2424,7 @@ Ubuntu RootFs - releases.ubuntu.com/focal</string>
     <string name="radial_menu_preset_common">Основные</string>
     <string name="radial_menu_preset_weapons">Оружие</string>
     <string name="gesture_action_open_radial_menu">Открыть радиальное меню</string>
+    <string name="buran_radial_binding_unavailable">Недоступно в Buran</string>
     <string name="radial_menu_inventory">Инвентарь</string>
     <string name="radial_menu_map">Карта</string>
     <string name="radial_menu_journal">Журнал</string>
@@ -2733,6 +2737,7 @@ Ubuntu RootFs - releases.ubuntu.com/focal</string>
     <string name="downloads_containers_empty">В этой сборке нет файлов контейнеров</string>
     <string name="gnaudio_low_latency">Режим низкой задержки GNAudio</string>
     <string name="gamescope_scaling_mode">Масштабирование</string>
+    <string name="buran_scaler_center">Исходный размер</string>
     <string name="gamescope_scaler_auto">Авто</string>
     <string name="gamescope_scaler_integer">Целочисленное</string>
     <string name="gamescope_scaler_fit">Вписать</string>

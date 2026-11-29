@@ -8,9 +8,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.os.bundleOf
 import app.gamenative.PrefManager
+import app.gamenative.localgames.BURAN_PHYSICAL_CONTROLLER
+import app.gamenative.localgames.buranControllerBindings
 import app.gamenative.ui.data.PerformanceHudConfig
 import app.gamenative.ui.data.loadPerformanceHudConfig
 import app.gamenative.ui.data.persistPerformanceHudConfig
+import com.winlator.inputcontrols.ControlsProfile
 import com.winlator.widget.TouchpadView
 import com.winlator.xserver.Pointer
 import com.winlator.xserver.XKeycode
@@ -25,9 +28,12 @@ class BuranCompanionControls(
     val sessionId: String?,
     mangoHudEnabled: Boolean,
     val touchSensitivity: Float,
-    framegenRequested: Boolean,
-    framegenActive: Boolean,
+    framegenRequestedMultiplier: Int,
+    framegenActiveMultiplier: Int,
     framegenFailed: Boolean,
+    scalingMode: String,
+    val appId: String,
+    val gameName: String,
 ) : TouchpadView.RelativeInput {
     private val lifetime = Binder()
     private var active = true
@@ -50,19 +56,33 @@ class BuranCompanionControls(
         private set
     var mangoHudEnabled by mutableStateOf(mangoHudEnabled)
         private set
-    val supportsFramegen = "framegen2x" in capabilities
-    var framegenActive by mutableStateOf(framegenActive && !framegenFailed)
+    val framegenMultipliers = when {
+        "framegenMultipliers" in capabilities -> listOf(1, 2, 4, 6)
+        "framegen2x" in capabilities -> listOf(1, 2)
+        else -> emptyList()
+    }
+    var framegenMultiplier by mutableStateOf(if (framegenFailed) 1 else framegenActiveMultiplier)
         private set
-    var framegenPending by mutableStateOf(framegenRequested && !framegenActive && !framegenFailed)
+    val framegenActive get() = framegenMultiplier > 1
+    var framegenPending by mutableStateOf(framegenRequestedMultiplier != framegenActiveMultiplier && !framegenFailed)
         private set
     var framegenFailed by mutableStateOf(framegenFailed)
         private set
-    private var framegenCommand: Boolean? = null
+    private var framegenCommand: Int? = null
     var keyboardOpen by mutableStateOf(false)
     var fpsLimiterEnabled by mutableStateOf(fpsLimit in 15..120)
         private set
     var fpsTarget by mutableStateOf(fpsLimit.takeIf { it in 15..120 } ?: 60)
         private set
+    var scalingMode by mutableStateOf(scalingMode)
+        private set
+
+    fun supports(capability: String) = capability in capabilities
+
+    fun updatePhysicalControllerProfile(profile: ControlsProfile) {
+        if (!supports("physicalController")) return
+        send(16, bundleOf(BURAN_PHYSICAL_CONTROLLER to buranControllerBindings(profile)))
+    }
 
     override fun move(dx: Float, dy: Float) {
         if (!mouseDisabled) send(1, bundleOf("dx" to dx, "dy" to dy))
@@ -203,19 +223,21 @@ class BuranCompanionControls(
         send(13, bundleOf("enabled" to !mangoHudEnabled))
     }
 
-    fun toggleFramegen() {
-        if (!active || stopping || !supportsFramegen || framegenPending || framegenFailed) return
-        val requested = !framegenActive
-        framegenCommand = requested
+    fun requestFramegenMultiplier(multiplier: Int) {
+        if (!active || stopping || multiplier !in framegenMultipliers || multiplier == framegenMultiplier ||
+            framegenPending || framegenFailed
+        ) return
+        framegenCommand = multiplier
         framegenPending = true
-        send(14, bundleOf("enabled" to requested))
+        send(14, bundleOf("framegenMultiplier" to multiplier, "enabled" to (multiplier > 1)))
     }
 
-    fun updateFramegen(requested: Boolean, enabled: Boolean, failed: Boolean): Boolean? {
-        if (!active || !supportsFramegen) return null
+    fun updateFramegen(requested: Int, enabled: Int, failed: Boolean): Int? {
+        if (!active || framegenMultipliers.isEmpty()) return null
         framegenFailed = failed
-        framegenActive = enabled && !failed
-        if (!framegenActive) sampledGeneratedFps = null
+        val multiplier = if (failed) 1 else enabled
+        if (framegenMultiplier != multiplier) sampledGeneratedFps = null
+        framegenMultiplier = multiplier
         framegenPending = !failed && (requested != enabled || framegenCommand?.let { it != requested } == true)
         val accepted = framegenCommand?.takeIf { !framegenPending && !failed && it == requested }
         if (!framegenPending) framegenCommand = null
@@ -230,6 +252,12 @@ class BuranCompanionControls(
     fun changeFpsTarget(fps: Int) {
         fpsTarget = fps.coerceIn(15, 120)
         if (fpsLimiterEnabled) send(11, bundleOf("fps" to fpsTarget))
+    }
+
+    fun setScaling(mode: String) {
+        if (!active || stopping || !supports("scaling") || scalingMode == mode) return
+        scalingMode = mode
+        send(15, bundleOf("scalingMode" to mode))
     }
 
     fun close() {

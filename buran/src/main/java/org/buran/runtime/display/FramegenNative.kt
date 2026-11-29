@@ -9,6 +9,8 @@ internal object FramegenNative {
     }
 
     external fun open(surface: Surface, shaders: String, width: Int, height: Int): Long
+    external fun openWithMultiplier(surface: Surface, shaders: String, width: Int, height: Int, multiplier: Int): Long
+    external fun maxMultiplier(): Int
     external fun enableDiagnostics(handle: Long)
     // Negative means failure, zero means an unchanged frame, and positive means a frame was copied.
     external fun stage(handle: Long, rgba: ByteBuffer, rowStride: Int, pixelStride: Int): Int

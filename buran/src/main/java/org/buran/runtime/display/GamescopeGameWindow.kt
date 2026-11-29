@@ -1,7 +1,9 @@
 package org.buran.runtime.display
 
+import android.graphics.RectF
 import android.util.Log
 import java.io.File
+import kotlin.math.min
 
 internal class GamescopeGameWindow private constructor(
     private val x11: X11Requests,
@@ -14,9 +16,43 @@ internal class GamescopeGameWindow private constructor(
     private val typeAtom = x11.internAtom("_NET_WM_WINDOW_TYPE")
     private val normalAtom = x11.internAtom("_NET_WM_WINDOW_TYPE_NORMAL")
 
+    data class Content(val source: RectF, val width: Int, val height: Int)
+
     fun isReady(): Boolean = findWindow(logFocus = true) != null
 
-    private fun findWindow(logFocus: Boolean = false): Int? {
+    fun content(): Content? {
+        val (window, desktopWindow) = findWindow(logFocus = true) ?: return null
+        val (width, height) = size(window) ?: return null
+        val (baseWidth, baseHeight) = if (desktopWindow == null) width to height
+            else size(desktopWindow) ?: return null
+        val visible = if (desktopWindow == null) {
+            RectF(0f, 0f, width.toFloat(), height.toFloat())
+        } else {
+            val position = x11.request(40, 16) { // TranslateCoordinates
+                putInt(window).putInt(desktopWindow).putShort(0).putShort(0)
+            } ?: return null
+            if (position.get(1).toInt() == 0) return null
+            val left = position.getShort(12).toFloat()
+            val top = position.getShort(14).toFloat()
+            RectF(left, top, left + width, top + height)
+        }
+        if (!visible.intersect(0f, 0f, baseWidth.toFloat(), baseHeight.toFloat())) return null
+        // Gamescope centers the focused desktop or game window in its output.
+        val scale = min(OUTPUT_WIDTH / baseWidth, OUTPUT_HEIGHT / baseHeight)
+        val offsetX = (OUTPUT_WIDTH - baseWidth * scale) / 2
+        val offsetY = (OUTPUT_HEIGHT - baseHeight * scale) / 2
+        return Content(
+            RectF(
+                (offsetX + visible.left * scale) / OUTPUT_WIDTH,
+                (offsetY + visible.top * scale) / OUTPUT_HEIGHT,
+                (offsetX + visible.right * scale) / OUTPUT_WIDTH,
+                (offsetY + visible.bottom * scale) / OUTPUT_HEIGHT,
+            ),
+            visible.width().toInt(), visible.height().toInt(),
+        )
+    }
+
+    private fun findWindow(logFocus: Boolean = false): Pair<Int, Int?>? {
         // Gamescope selects this global focus only after the window has a completed buffer commit.
         val focus = x11.property(root, focusAtom, 6)?.takeIf { it.get(1).toInt() == 32 && it.getInt(16) == 1 }
             ?.getInt(32) ?: 0
@@ -26,17 +62,17 @@ internal class GamescopeGameWindow private constructor(
             Log.i("BuranWindow", description)
             lastFocus = description
         }
-        if (classes.any { it.equals(executable, ignoreCase = true) } && isMainWindow(focus)) return focus
+        if (classes.any { it.equals(executable, ignoreCase = true) } && isMainWindow(focus)) return focus to null
         if (!desktop || classes.none { it.equals("explorer.exe", ignoreCase = true) }) return null
 
         // Wine uses the explorer window as the virtual root for its application windows.
-        return children(focus).firstOrNull { child ->
+        return children(focus).lastOrNull { child ->
             windowClasses(child).any { it.equals(executable, ignoreCase = true) } && isMainWindow(child)
-        }
+        }?.let { it to focus }
     }
 
     fun presentWindows(): Set<Int> {
-        val window = findWindow() ?: return emptySet()
+        val window = findWindow()?.first ?: return emptySet()
         val windows = linkedSetOf(window)
         val pending = ArrayDeque<Int>().apply { add(window) }
         while (pending.isNotEmpty() && windows.size < 64) {
@@ -56,9 +92,14 @@ internal class GamescopeGameWindow private constructor(
         ) return false
         val transient = x11.property(window, 68, 33) // WM_TRANSIENT_FOR, WINDOW
         if (transient == null || transient.getInt(8) != 0) return false
-        val geometry = x11.request(14, 8) { putInt(window) } ?: return false // GetGeometry
-        return (geometry.getShort(16).toInt() and 0xffff) > 1 &&
-            (geometry.getShort(18).toInt() and 0xffff) > 1
+        return size(window) != null
+    }
+
+    private fun size(window: Int): Pair<Int, Int>? {
+        val geometry = x11.request(14, 8) { putInt(window) } ?: return null // GetGeometry
+        val width = geometry.getShort(16).toInt() and 0xffff
+        val height = geometry.getShort(18).toInt() and 0xffff
+        return if (width > 1 && height > 1) width to height else null
     }
 
     private fun windowClasses(window: Int): List<String> {
@@ -75,6 +116,9 @@ internal class GamescopeGameWindow private constructor(
     override fun close() = x11.close()
 
     companion object {
+        private const val OUTPUT_WIDTH = 1280f
+        private const val OUTPUT_HEIGHT = 720f
+
         fun open(path: File, cookie: ByteArray, executable: String, desktop: Boolean): GamescopeGameWindow {
             val x11 = X11Requests.open(path, cookie)
             return try {

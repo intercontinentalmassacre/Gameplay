@@ -296,12 +296,12 @@ class MainViewModel @Inject constructor(
     }
 
     internal fun onBuranFramegenStatus(context: Context, launchId: String, sessionId: String,
-                                       requested: Boolean, enabled: Boolean, failed: Boolean) {
+                                       requested: Int, enabled: Int, failed: Boolean) {
         if (buranLaunchId != launchId) return
         val controls = _buranCompanionControls.value ?: return
         if (controls.sessionId != sessionId) return
         val accepted = controls.updateFramegen(requested, enabled, failed) ?: return
-        buranAppId?.let { BuranGameLaunch.setFramegenEnabled(context, it, accepted) }
+        buranAppId?.let { BuranGameLaunch.setFramegenMultiplier(context, it, accepted) }
     }
 
     private val _uiEvent = Channel<MainUiEvent>()

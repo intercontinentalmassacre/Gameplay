@@ -113,6 +113,12 @@ class BuranQuickMenuActivity : ComponentActivity() {
             val controls = channel
             val valid = activeSession === session && controls != null && !controls.hudOnLowerScreen && !controls.stopping
             LaunchedEffect(valid) { if (!valid) finish() }
+            LaunchedEffect(controls?.keyboardOpen) {
+                if (controls?.keyboardOpen == true) {
+                    keyboardVisible = true
+                    controls.keyboardOpen = false
+                }
+            }
             BackHandler(onBack = ::returnToGameOrMenu)
             if (valid && controls != null) {
                 currentGameplayAppearance().Provide {
@@ -158,7 +164,7 @@ class BuranQuickMenuActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            if (event.action == KeyEvent.ACTION_UP) returnToGameOrMenu()
+            if (event.action == KeyEvent.ACTION_UP) onBackPressedDispatcher.onBackPressed()
             return true
         }
         return super.dispatchKeyEvent(event)

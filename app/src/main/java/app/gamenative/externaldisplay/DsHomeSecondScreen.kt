@@ -2217,6 +2217,9 @@ private fun SecondScreenGamePanel(
 ) {
     val controls = model.buranControls?.collectAsState()?.value
     var companionMode by remember(controls) { mutableStateOf(DsHomeSecondScreen.Mode.GAME_DASHBOARD) }
+    LaunchedEffect(controls?.keyboardOpen) {
+        if (controls?.keyboardOpen == true) companionMode = DsHomeSecondScreen.Mode.GAME_INPUT
+    }
     val mode = if (controls != null) companionMode else model.mode
     val menuSelected = if (controls != null) mode == DsHomeSecondScreen.Mode.QUICK_MENU_PASSIVE else showMenu
     val showDashboard = { companionMode = DsHomeSecondScreen.Mode.GAME_DASHBOARD }

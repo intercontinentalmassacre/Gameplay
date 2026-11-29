@@ -1,0 +1,5 @@
+Framegen Free ARM64 SDK
+
+The shared library and SPIR-V shaders come from FramegenFree-arm64-v8a.zip.
+The matching SDK includes FramegenFree-native-source.zip, LICENSE and COPYING.
+https://github.com/intercontinentalmassacre/framegen/blob/bef9a28063251e18ef246bb9f35f9d87e43bc7ac/framegen-free/sdk/FramegenFree-arm64-v8a.zip

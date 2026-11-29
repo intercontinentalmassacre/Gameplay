@@ -12,7 +12,10 @@ import com.winlator.core.WineInfo
 import com.winlator.core.DefaultVersion
 import com.winlator.core.TarCompressorUtils
 import com.winlator.xenvironment.ImageFs
+import timber.log.Timber
+import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -42,7 +45,10 @@ internal object BuranInstalledProton {
             else -> null
         }
         val files = context.filesDir.canonicalFile.toPath()
-        return listOfNotNull(configured, knownShared).asSequence().map { it.canonicalFile }.firstOrNull { wine ->
+        val revisionless = version.substringBeforeLast("-").takeIf {
+            version.matches(Regex("proton-[0-9.]+(?:-[0-9]+)?-arm64ec-[0-9]+"))
+        }?.let(shared::resolve)
+        return listOfNotNull(configured, knownShared, revisionless).asSequence().map { it.canonicalFile }.firstOrNull { wine ->
             wine.toPath().startsWith(files) &&
                 isAndroidArm64Executable(wine.resolve("bin/wine")) &&
                 isAndroidArm64Executable(wine.resolve("bin/wineserver")) &&
@@ -78,6 +84,57 @@ internal object BuranInstalledProton {
         intent.putExtra("steamBionicRuntime", runtime)
     }
 
+    fun attachCasefoldProjection(context: Context, intent: Intent): Closeable? {
+        if (intent.getIntExtra("steamAppId", 0) != 335320) return null
+        val runtime = intent.getBundleExtra("steamBionicRuntime") ?: return null
+        val root = intent.getStringExtra("gameDirectory")?.let(::File)?.toPath() ?: return null
+        val gui = root.resolve("Mods/Bos/Gui")
+        if (!Files.isDirectory(gui, NOFOLLOW_LINKS)) return null
+        var staging: Path? = null
+        try {
+            val workspace = Files.createTempDirectory(context.cacheDir.toPath(), "buran-bos-")
+            staging = workspace
+            val process = ProcessBuilder("/system/bin/chattr", "+F", workspace.toString())
+                .redirectOutput(File("/dev/null")).redirectError(File("/dev/null")).start()
+            if (process.waitFor() != 0) throw IOException("Could not enable casefolding")
+
+            fun project(source: Path, target: Path) {
+                Files.newDirectoryStream(source).use { entries ->
+                    for (entry in entries) {
+                        val output = target.resolve(entry.fileName)
+                        val guiAsset = entry.startsWith(gui)
+                        val launcher = source == root && entry.fileName.toString().equals("BoS.exe", true)
+                        // Keep writable folders such as Saves and Settings in the installed game.
+                        when {
+                            Files.isDirectory(entry, NOFOLLOW_LINKS) && (gui.startsWith(entry) || guiAsset) -> {
+                                Files.createDirectory(output)
+                                project(entry, output)
+                            }
+                            Files.isRegularFile(entry, NOFOLLOW_LINKS) && (guiAsset || launcher) ->
+                                try {
+                                    Files.createLink(output, entry)
+                                } catch (_: IOException) {
+                                    // Removable storage can be on a different filesystem from the casefold workspace.
+                                    Files.copy(entry, output, NOFOLLOW_LINKS)
+                                }
+                            else -> Files.createSymbolicLink(output, entry)
+                        }
+                    }
+                }
+            }
+            project(root, workspace)
+            runtime.putString("gameProjection", workspace.toString())
+            intent.putExtra("steamBionicRuntime", runtime)
+            staging = null
+            return Closeable { runCatching { deleteTree(workspace) } }
+        } catch (error: IOException) {
+            Timber.w(error, "Could not prepare Bet On Soldier casefold projection")
+            return null
+        } finally {
+            staging?.let { runCatching { deleteTree(it) } }
+        }
+    }
+
     fun fexSystem32(context: Context, container: Container?): File? {
         val image = ImageFs.find(context)
         val gameSystem32 = container?.rootDir?.resolve(".wine/drive_c/windows/system32")
@@ -94,8 +151,33 @@ internal object BuranInstalledProton {
             image.rootDir.resolve("${ImageFs.WINEPREFIX}/drive_c/windows/system32"),
             context.filesDir.resolve("contents/fexcore/2611-gn/system32"),
         )
-        return (selected + defaults.takeIf { version.isBlank() || version == DefaultVersion.FEXCORE }.orEmpty()).firstOrNull {
-            it.resolve("libarm64ecfex.dll").length() > 0 && it.resolve("libwow64fex.dll").length() > 0
+        fun complete(dir: File) = listOf("libarm64ecfex.dll", "libwow64fex.dll").all { dir.resolve(it).length() > 0 }
+        return selected.firstOrNull(::complete) ?: bundledFex(context, version) ?:
+            defaults.takeIf { version.isBlank() || version == DefaultVersion.FEXCORE }?.firstOrNull(::complete)
+    }
+
+    @Synchronized
+    private fun bundledFex(context: Context, version: String): File? {
+        if (!version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+~-]{0,79}"))) return null
+        val asset = "fexcore-$version.tzst"
+        if (asset !in context.assets.list("fexcore").orEmpty()) return null
+        val parent = context.filesDir.resolve("buran/fex-selected").apply { mkdirs() }
+        val output = parent.resolve("$version-${File(context.applicationInfo.sourceDir).lastModified()}")
+        if (output.isDirectory) return output
+        val staging = Files.createTempDirectory(parent.toPath(), ".fex-").toFile()
+        val names = setOf("libarm64ecfex.dll", "libwow64fex.dll")
+        try {
+            val ok = context.assets.open("fexcore/$asset").use {
+                TarCompressorUtils.extractWithoutLinks(TarCompressorUtils.Type.ZSTD, it, staging) { file, size ->
+                    staging.resolve(file.name).takeIf { dest -> file.name in names && size in 1..64L * 1024 * 1024 &&
+                        file.toPath().normalize() == dest.toPath() }
+                }
+            }
+            if (!ok || !names.all { staging.resolve(it).length() > 0 }) return null
+            Files.move(staging.toPath(), output.toPath(), ATOMIC_MOVE)
+            return output
+        } finally {
+            staging.deleteRecursively()
         }
     }
 

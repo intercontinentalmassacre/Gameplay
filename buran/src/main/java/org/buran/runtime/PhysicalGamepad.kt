@@ -2,6 +2,7 @@ package org.buran.runtime
 
 import android.content.Context
 import android.hardware.input.InputManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.InputDevice
@@ -15,18 +16,24 @@ import java.nio.channels.FileChannel
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal class PhysicalGamepad(context: Context, file: File) : InputManager.InputDeviceListener {
-    init {
-        System.loadLibrary("buran_gamepad")
-    }
-
+internal class PhysicalGamepad(
+    context: Context,
+    file: File?,
+    openMenu: () -> Unit,
+    showKeyboard: () -> Unit,
+) : InputManager.InputDeviceListener {
     private val manager = checkNotNull(context.getSystemService(InputManager::class.java))
-    private val shared = RandomAccessFile(file, "rw").use {
-        it.setLength(SHARED_SIZE)
-        it.channel.map(FileChannel.MapMode.READ_WRITE, 0, SHARED_SIZE)
+    private val shared = file?.let {
+        System.loadLibrary("buran_gamepad")
+        RandomAccessFile(it, "rw").use { backing ->
+            backing.setLength(SHARED_SIZE)
+            backing.channel.map(FileChannel.MapMode.READ_WRITE, 0, SHARED_SIZE)
+        }
     }
+    private val bindings = PhysicalControllerBindings(openMenu, showKeyboard)
     private val state = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
     private var deviceId: Int? = null
+    val selectedDeviceId get() = deviceId
     private var keys = 0
     private var directions = 0
     private var active = false
@@ -53,6 +60,11 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
         if (!enabled) reset()
     }
 
+    fun setBindings(profile: Bundle?) {
+        bindings.configure(profile, deviceId?.let(manager::getInputDevice)?.descriptor)
+        reset()
+    }
+
     override fun onInputDeviceAdded(id: Int) {
         if (deviceId == null) selectDevice()
     }
@@ -69,17 +81,29 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
         val current = deviceId?.let(manager::getInputDevice)
         deviceId = if (current?.isGamepad() == true) current.id else
             manager.inputDeviceIds.firstOrNull { manager.getInputDevice(it)?.isGamepad() == true }
+        bindings.select(deviceId?.let(manager::getInputDevice)?.descriptor)
         reset()
     }
 
     fun key(event: KeyEvent): Boolean {
         if (!active || event.deviceId != deviceId ||
-            !(event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_DPAD))
+            !(event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_DPAD) ||
+                event.isFromSource(InputDevice.SOURCE_JOYSTICK))
         ) return false
         val pressed = when (event.action) {
             KeyEvent.ACTION_DOWN -> true
             KeyEvent.ACTION_UP -> false
             else -> return false
+        }
+        val trigger = triggerKeys.indexOf(event.keyCode)
+        if (bindings.mapped) {
+            // Android system keys can share the built-in controller's input device.
+            if (event.keyCode !in buttonKeys && trigger == -1 && !bindings.hasSource(event.keyCode)) return false
+            if (trigger == -1 || event.device?.triggerRange(trigger + 4) == null) {
+                bindings.key(event.keyCode, pressed)
+                publish()
+            }
+            return true
         }
         val button = buttonKeys.indexOf(event.keyCode)
         if (button >= 0) {
@@ -87,11 +111,8 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
             keys = if (pressed) keys or flag else keys and flag.inv()
         } else {
             val device = event.device ?: return false
-            val axis = when (event.keyCode) {
-                KeyEvent.KEYCODE_BUTTON_L2 -> 4
-                KeyEvent.KEYCODE_BUTTON_R2 -> 5
-                else -> return false
-            }
+            if (trigger < 0) return false
+            val axis = trigger + 4
             if (device.triggerRange(axis) == null) putAxis(axis, if (pressed) 1f else -1f)
         }
         publish()
@@ -103,17 +124,33 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
             !event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         ) return false
         val device = event.device ?: return false
-        putAxis(0, event.stick(MotionEvent.AXIS_X))
-        putAxis(1, event.stick(MotionEvent.AXIS_Y))
-        putAxis(2, event.stick(MotionEvent.AXIS_Z, MotionEvent.AXIS_RX))
-        putAxis(3, event.stick(MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY))
-        for (axis in 4..5) {
-            val range = device.triggerRange(axis) ?: continue
-            val value = event.getAxisValue(range.axis)
-            putAxis(axis, ((value - range.min) / range.range) * 2f - 1f)
-        }
+        val leftX = event.stick(MotionEvent.AXIS_X)
+        val leftY = event.stick(MotionEvent.AXIS_Y)
+        val rightX = event.stick(MotionEvent.AXIS_Z, MotionEvent.AXIS_RX)
+        val rightY = event.stick(MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY)
         val x = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val y = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        if (bindings.mapped) {
+            val axisValues = floatArrayOf(
+                -leftX, leftX, leftY, -leftY, -rightX, rightX, rightY, -rightY,
+                -y, y, -x, x,
+                event.trigger(device, 4) ?: 0f, event.trigger(device, 5) ?: 0f,
+            )
+            for (i in 0..7) if (axisValues[i] <= 0.15f) axisValues[i] = 0f
+            for (i in 8..11) if (axisValues[i] <= 0.5f) axisValues[i] = 0f
+            for (i in 12..13) if (axisValues[i] <= 0.01f) axisValues[i] = 0f
+            bindings.motion(axisKeys, axisValues)
+            publish()
+            return true
+        }
+        putAxis(0, leftX)
+        putAxis(1, leftY)
+        putAxis(2, rightX)
+        putAxis(3, rightY)
+        for (axis in 4..5) {
+            val value = event.trigger(device, axis) ?: continue
+            putAxis(axis, value * 2f - 1f)
+        }
         directions = (if (y < -0.5f) 1 shl 11 else if (y > 0.5f) 1 shl 12 else 0) or
             (if (x < -0.5f) 1 shl 13 else if (x > 0.5f) 1 shl 14 else 0)
         publish()
@@ -121,6 +158,7 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
     }
 
     private fun reset() {
+        bindings.clear()
         keys = 0
         directions = 0
         for (axis in 0..3) putAxis(axis, 0f)
@@ -133,7 +171,18 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
     }
 
     private fun publish() {
-        val buttons = keys or directions
+        val backing = shared ?: return
+        val buttons = if (bindings.mapped) {
+            putAxis(0, bindings.strength("GAMEPAD_LEFT_THUMB_RIGHT") - bindings.strength("GAMEPAD_LEFT_THUMB_LEFT"))
+            putAxis(1, bindings.strength("GAMEPAD_LEFT_THUMB_DOWN") - bindings.strength("GAMEPAD_LEFT_THUMB_UP"))
+            putAxis(2, bindings.strength("GAMEPAD_RIGHT_THUMB_RIGHT") - bindings.strength("GAMEPAD_RIGHT_THUMB_LEFT"))
+            putAxis(3, bindings.strength("GAMEPAD_RIGHT_THUMB_DOWN") - bindings.strength("GAMEPAD_RIGHT_THUMB_UP"))
+            putAxis(4, bindings.strength("GAMEPAD_BUTTON_L2") * 2f - 1f)
+            putAxis(5, bindings.strength("GAMEPAD_BUTTON_R2") * 2f - 1f)
+            padButtons.foldIndexed(0) { i, mask, name ->
+                if (bindings.strength("GAMEPAD_$name") > 0f) mask or (1 shl i) else mask
+            }
+        } else keys or directions
         for (i in buttonKeys.indices) state.put(12 + i, ((buttons shr i) and 1).toByte())
         // SDL uses up/right/down/left bits 1/2/4/8 in the byte after the buttons.
         val verticalHat = when ((buttons shr 11) and 3) {
@@ -147,7 +196,7 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
             else -> 0
         }
         state.put(27, (verticalHat or horizontalHat).toByte())
-        writeState(shared, state.array(), deviceId != null)
+        writeState(backing, state.array(), deviceId != null && bindings.padConnected)
     }
 
     private fun InputDevice.isGamepad() =
@@ -156,9 +205,13 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
     private fun InputDevice.triggerRange(axis: Int): InputDevice.MotionRange? {
         val (primary, fallback) = if (axis == 4) MotionEvent.AXIS_LTRIGGER to MotionEvent.AXIS_BRAKE else
             MotionEvent.AXIS_RTRIGGER to MotionEvent.AXIS_GAS
-        return (getMotionRange(primary, InputDevice.SOURCE_JOYSTICK)
-            ?: getMotionRange(fallback, InputDevice.SOURCE_JOYSTICK))?.takeIf { it.range > 0f }
+        return listOf(primary, fallback).firstNotNullOfOrNull { axis ->
+            (getMotionRange(axis, InputDevice.SOURCE_JOYSTICK) ?: getMotionRange(axis))?.takeIf { it.range > 0f }
+        }
     }
+
+    private fun MotionEvent.trigger(device: InputDevice, axis: Int) =
+        device.triggerRange(axis)?.let { ((getAxisValue(it.axis) - it.min) / it.range).coerceIn(0f, 1f) }
 
     private fun MotionEvent.stick(axis: Int, fallback: Int = axis): Float {
         val range = device?.let { it.getMotionRange(axis, source) ?: it.getMotionRange(fallback, source) }
@@ -182,6 +235,17 @@ internal class PhysicalGamepad(context: Context, file: File) : InputManager.Inpu
             KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
             KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        )
+        private val triggerKeys = intArrayOf(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)
+        // Signed axis codes from Winlator profiles. Positive Y corresponds to a downward stick.
+        private val axisKeys = intArrayOf(
+            -1, -2, -3, -4, -5, -6, -7, -8,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+        )
+        private val padButtons = listOf(
+            "BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_SELECT", "BUTTON_MODE", "BUTTON_START",
+            "BUTTON_L3", "BUTTON_R3", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT",
         )
     }
 }

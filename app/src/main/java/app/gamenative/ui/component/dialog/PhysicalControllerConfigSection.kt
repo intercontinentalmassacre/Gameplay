@@ -72,6 +72,7 @@ internal fun PhysicalControllerConfigSection(
     layoutsOnly: Boolean = false,
     steamAppId: Int? = null,
     gameName: String = "",
+    supportsRadialMenu: Boolean = true,
 ) {
     val hasExternalDisplay = rememberHasExternalDisplay()
     val alreadyOnSecondScreen = LocalSecondScreenDialogWindowType.current != null
@@ -86,6 +87,7 @@ internal fun PhysicalControllerConfigSection(
                 layoutsOnly = layoutsOnly,
                 steamAppId = steamAppId,
                 gameName = gameName,
+                supportsRadialMenu = supportsRadialMenu,
             )
         }
         SideEffect {
@@ -539,6 +541,7 @@ internal fun PhysicalControllerConfigSection(
             buttonName = label,
             currentBinding = currentBinding,
             embedded = renderInline,
+            supportsRadialMenu = supportsRadialMenu,
             onDismiss = dismissPicker,
             onBindingSelected = { binding ->
                 if (binding != null) {

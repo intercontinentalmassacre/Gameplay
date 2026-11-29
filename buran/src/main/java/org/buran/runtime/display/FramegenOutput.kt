@@ -25,6 +25,7 @@ internal class FramegenOutput(
     output: Surface,
     private val width: Int,
     private val height: Int,
+    private val multiplier: Int,
     private val onActive: (FramegenOutput) -> Unit,
     private val onFailure: (FramegenOutput, Throwable) -> Unit,
 ) {
@@ -78,7 +79,8 @@ internal class FramegenOutput(
     private fun open() {
         val shaders = shaders(context)
         if (stopping) return
-        native = FramegenNative.open(screen, shaders.path, width, height)
+        native = if (multiplier == 2) FramegenNative.open(screen, shaders.path, width, height)
+            else FramegenNative.openWithMultiplier(screen, shaders.path, width, height, multiplier)
         check(native != 0L) { "Vulkan frame generation could not initialize" }
         if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
             context.buranFilesDir.resolve("vkfg-diagnostics").isFile
@@ -116,7 +118,7 @@ internal class FramegenOutput(
             // Return the capture buffer to Gamescope before presentation can block on vsync.
             if (stopping) return
             val generated = FramegenNative.present(native, timestamp)
-            check(generated >= 0) { "Vulkan frame generation could not present a frame" }
+            check(generated in 0 until multiplier) { "Vulkan frame generation could not present a frame" }
             if (generated > 0) generatedFrames += generated
             if (!presented) {
                 presented = true
@@ -163,6 +165,8 @@ internal class FramegenOutput(
 
         fun isAvailable(context: Context): Boolean =
             runCatching { !context.assets.list(SHADERS).isNullOrEmpty() }.getOrDefault(false)
+
+        fun supportsMultipliers(): Boolean = runCatching { FramegenNative.maxMultiplier() >= 6 }.getOrDefault(false)
 
         private fun copySurface(surface: Surface): Surface {
             // SurfaceHolder can reuse its Java Surface during recreation. Retain this producer

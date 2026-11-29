@@ -2,6 +2,7 @@ package org.buran.runtime.display
 
 import org.buran.runtime.buranPreferences
 import android.graphics.Canvas
+import android.graphics.RectF
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.InputDevice
@@ -37,6 +38,8 @@ internal class StandaloneMouse(
     private var physicalInside = false
     val drawsPhysicalPointer get() = active
     private val cursorSize = (22 * density).roundToInt()
+    private val visibleSource = RectF(0f, 0f, 1f, 1f)
+    private val viewport = RectF()
     // Drawing at the pointer position keeps damage in the full overlay's coordinate space.
     private val cursor = object : View(context) {
         private val arrow = requireNotNull(context.getDrawable(R.drawable.buran_pointer)).mutate().apply {
@@ -48,11 +51,14 @@ internal class StandaloneMouse(
         }
 
         override fun onDraw(canvas: Canvas) {
-            val x = host.left + (xPos * (host.width - 1).coerceAtLeast(0)).roundToInt()
-            val y = host.top + (yPos * (host.height - 1).coerceAtLeast(0)).roundToInt()
+            val x = host.x + xPos * (host.width - 1).coerceAtLeast(0) * host.scaleX
+            val y = host.y + yPos * (host.height - 1).coerceAtLeast(0) * host.scaleY
             val start = canvas.save()
-            canvas.translate(x.toFloat(), y.toFloat())
-            canvas.scale(if (x + cursorSize >= host.right) -1f else 1f, if (y + cursorSize >= host.bottom) -1f else 1f)
+            if (!viewport.isEmpty) canvas.clipRect(viewport)
+            val right = if (viewport.isEmpty) host.right.toFloat() else viewport.right
+            val bottom = if (viewport.isEmpty) host.bottom.toFloat() else viewport.bottom
+            canvas.translate(x, y)
+            canvas.scale(if (x + cursorSize >= right) -1f else 1f, if (y + cursorSize >= bottom) -1f else 1f)
             val hotspot = cursorSize / 24f // The vector's tip is at (1, 1) in a 24-unit viewport.
             canvas.translate(-hotspot, -hotspot)
             arrow.draw(canvas)
@@ -150,9 +156,21 @@ internal class StandaloneMouse(
         if (visible) cursor.invalidate()
     }
 
+    fun updateViewport(source: RectF, destination: RectF) {
+        viewport.set(destination)
+        if (!viewport.intersect(0f, 0f, host.width.toFloat(), host.height.toFloat())) return
+        visibleSource.set(
+            source.left + (viewport.left - destination.left) / destination.width() * source.width(),
+            source.top + (viewport.top - destination.top) / destination.height() * source.height(),
+            source.right - (destination.right - viewport.right) / destination.width() * source.width(),
+            source.bottom - (destination.bottom - viewport.bottom) / destination.height() * source.height(),
+        )
+        if (active && enabled) position(xPos, yPos) else cursor.invalidate()
+    }
+
     private fun position(x: Float, y: Float) {
-        xPos = x.coerceIn(0f, 1f)
-        yPos = y.coerceIn(0f, 1f)
+        xPos = x.coerceIn(visibleSource.left, Math.nextDown(visibleSource.right))
+        yPos = y.coerceIn(visibleSource.top, Math.nextDown(visibleSource.bottom))
         host.sendPointer(MotionEvent.ACTION_MOVE, xPos * host.width, yPos * host.height)
         updateCursor()
     }

@@ -5,12 +5,13 @@ import app.gamenative.data.SteamApp
 import app.gamenative.service.SteamService
 import app.gamenative.utils.FileUtils
 import com.winlator.container.Container
-import com.winlator.core.ProcessHelper
 import com.winlator.core.WineRegistryEditor
+import `in`.dragonbra.javasteam.depotdownloader.DepotConfigStore
 import `in`.dragonbra.javasteam.enums.EDepotFileFlag
 import `in`.dragonbra.javasteam.types.DepotManifest
 import java.io.File
 import java.util.EnumSet
+import kotlinx.serialization.json.Json
 import timber.log.Timber
 
 object InstallScriptExecutor {
@@ -20,93 +21,46 @@ object InstallScriptExecutor {
     private const val STELLAR_BLADE_APP_ID = 3489700
     private const val PSPC_INSTALLER = "SB/Binaries/Win64/install_pspc_sdk_runtime.bat"
     private const val STEAMWORKS_SHARED = "C:/Program Files (x86)/Steam/steamapps/common/Steamworks Shared"
+    private const val STEAMWORKS_REDISTRIBUTABLES_APP_ID = 228980
 
     data class RunProcessCommand(
         val executable: String,
         val hasRunKey: String?,
     )
 
-    data class LocalDependency(
-        val executable: File,
-        val arguments: List<String>,
-        val marker: String,
-        val markerValue: Int,
-    )
-
-    data class LocalRegistryValue(val key: String, val name: String, val type: String, val value: String)
-
-    fun localRegistry(scripts: List<InstallScript>, language: String): List<LocalRegistryValue> =
-        scripts.flatMap { script ->
-            script.registryActions.flatMap { action ->
-                val hive = if (isHkcuKey(action.keyPath)) "HKCU" else "HKLM"
-                val key = "$hive\\${stripHivePrefix(action.keyPath)}"
-                val values = mergeWithLanguage(action, language)
-                values.strings.map { (name, value) -> LocalRegistryValue(key, name, "REG_SZ", value) } +
-                    values.dwords.map { (name, value) -> LocalRegistryValue(key, name, "REG_DWORD", value.toString()) }
-            }
-        }.distinctBy { it.key.lowercase() to it.name.lowercase() }
-
-    /** Resolves local installers without the Winlator desktop wrapper or any download step. */
-    fun localDependencies(
-        scripts: List<InstallScript>,
-        gameDir: File,
-        sharedDir: File?,
-        is64Bit: Boolean,
-    ): List<LocalDependency> = scripts.flatMap { script ->
-        script.runProcessActions.mapNotNull { action ->
-            if (!matchesOS(action.requirementOS, is64Bit)) return@mapNotNull null
-            val process = action.process.trim().removeSurrounding("\"").replace('\\', '/')
-            val sharedPrefix = "$STEAMWORKS_SHARED/"
-            val (root, relative) = when {
-                process.startsWith("A:/", ignoreCase = true) -> gameDir to process.drop(3)
-                process.startsWith(sharedPrefix, ignoreCase = true) -> {
-                    val relative = process.drop(sharedPrefix.length)
-                    if (sharedDir == null) {
-                        Timber.tag("InstallScript").w("Required local Steamworks Shared installer is missing: %s", relative)
-                        return@mapNotNull null
-                    }
-                    sharedDir to relative
-                }
-                ':' !in process && !process.startsWith('/') -> gameDir to process.removePrefix("./")
-                else -> return@mapNotNull null
-            }
-            if (':' in relative || relative.split('/').any {
-                    it.isEmpty() || it == "." || it == ".." || it.any(Char::isISOControl)
-                }
-            ) {
-                return@mapNotNull null
-            }
-            val arguments = ProcessHelper.splitCommand(action.command).toList()
-            if (uninstallName.containsMatchIn(action.name) || uninstallName.containsMatchIn(relative.substringAfterLast('/')) ||
-                arguments.any { it.isUninstallArgument() || it.contains("://") || it.any(Char::isISOControl) }
-            ) return@mapNotNull null
-            val executable = FileUtils.findFileCaseInsensitive(root, relative)?.canonicalFile ?: run {
-                Timber.tag("InstallScript").w("Required local installer is missing: %s", relative)
-                return@mapNotNull null
-            }
-            val extension = executable.extension.lowercase()
-            if (!executable.isFile || !executable.toPath().startsWith(root.canonicalFile.toPath()) ||
-                (extension !in setOf("exe", "msi") && !(extension == "bat" && isPspcInstaller(action)))
-            ) return@mapNotNull null
-            val marker = action.hasRunKey?.takeIf {
-                '\\' in it && it.none(Char::isISOControl) && action.name.isNotBlank() &&
-                    '\\' !in action.name && action.name.none(Char::isISOControl)
-            }
-                ?.let {
-                    val hive = if (isHkcuKey(it)) "HKCU" else "HKLM"
-                    "$hive\\${stripHivePrefix(it).trimEnd('\\')}\\${action.name}"
-                }
-                ?: "HKLM\\Software\\GameNative\\InstallScript\\${File(script.sourcePath).name.hashCode()}\\${action.name.hashCode()}"
-            LocalDependency(executable, arguments, marker, maxOf(1, action.minimumHasRunValue))
+    internal fun embeddedScriptPaths(steamApp: SteamApp, gameDir: File): List<String> {
+        val cache = gameDir.resolve(".DepotDownloader")
+        val config = cache.resolve("depot.config")
+        // The downloader's persisted IDs select the files actually installed, even after appinfo changes.
+        val installed = if (config.isFile) {
+            runCatching {
+                Json.decodeFromString<DepotConfigStore>(config.readText()).installedManifestIDs
+            }.onFailure { Timber.d(it, "Could not read installed depot IDs") }.getOrNull().orEmpty()
+        } else emptyMap()
+        val sharedDepots = steamApp.depots.filterValues {
+            it.sharedInstall && it.depotFromApp == STEAMWORKS_REDISTRIBUTABLES_APP_ID && it.isWindowsCompatible
         }
-    }.distinctBy { it.marker }
-
-    private val uninstallName = Regex("uninstall|^unins[0-9]", RegexOption.IGNORE_CASE)
-
-    private fun String.isUninstallArgument(): Boolean {
-        if (!startsWith('/') && !startsWith('-')) return false
-        val option = trimStart('/', '-').substringBefore('=').lowercase()
-        return option in setOf("u", "x", "uninstall", "remove", "revoke") || option.startsWith("x{")
+        val paths = linkedSetOf<String>()
+        fun add(path: String, scope: String) {
+            val relative = path.replace('\\', '/')
+            if (relative.length in 1..4096 && !relative.contains(':') &&
+                relative.split('/').all { it.isNotEmpty() && it != "." && it != ".." && it.none(Char::isISOControl) }
+            ) paths += "$scope:$relative"
+        }
+        for ((depotId, manifestId) in installed.toSortedMap()) {
+            if (manifestId == Long.MAX_VALUE) continue // DepotDownloader is still processing this depot.
+            val file = cache.resolve("${depotId}_${manifestId.toULong()}.manifest")
+            if (!file.isFile) continue
+            val manifest = runCatching { DepotManifest.loadFromFile(file.path) }
+                .onFailure { Timber.d(it, "Could not read installed depot manifest %d", depotId) }.getOrNull()
+            for (entry in manifest?.files.orEmpty()) {
+                if (isInstallScript(entry.flags)) {
+                    add(entry.fileName.toString(), if (depotId in sharedDepots) "shared" else "game")
+                }
+            }
+        }
+        sharedDepots.values.forEach { add(it.installScript, "shared") }
+        return paths.take(64)
     }
 
     fun collectScripts(

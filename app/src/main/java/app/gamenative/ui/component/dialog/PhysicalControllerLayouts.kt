@@ -284,7 +284,15 @@ internal fun PhysicalControllerLayoutPicker(
 
 
 @Composable
-internal fun GameControllerLayouts(appId: String, gameName: String, onDismiss: () -> Unit) {
+internal fun GameControllerLayouts(
+    appId: String,
+    gameName: String,
+    onDismiss: () -> Unit,
+    layoutsOnly: Boolean = true,
+    embedded: Boolean = false,
+    supportsRadialMenu: Boolean = true,
+    onSaved: (ControlsProfile) -> Unit = { onDismiss() },
+) {
     val context = LocalContext.current
     var container by remember(appId) { mutableStateOf<Container?>(null) }
     LaunchedEffect(appId) {
@@ -302,9 +310,23 @@ internal fun GameControllerLayouts(appId: String, gameName: String, onDismiss: (
     }
     val target = container
     if (target == null) {
-        LoadingDialog(visible = true, onDismissRequest = onDismiss, progress = -1f, message = stringResource(R.string.working))
+        LoadingDialog(
+            visible = true,
+            onDismissRequest = onDismiss,
+            progress = -1f,
+            message = stringResource(R.string.working),
+            embedded = embedded,
+        )
     } else {
-        PhysicalControllerEditorRoute(target, gameName, layoutsOnly = true, onDismiss = onDismiss, onSaved = { onDismiss() })
+        PhysicalControllerEditorRoute(
+            container = target,
+            gameName = gameName,
+            layoutsOnly = layoutsOnly,
+            onDismiss = onDismiss,
+            onSaved = onSaved,
+            embedded = embedded,
+            supportsRadialMenu = supportsRadialMenu,
+        )
     }
 }
 
@@ -315,6 +337,8 @@ internal fun PhysicalControllerEditorRoute(
     layoutsOnly: Boolean,
     onDismiss: () -> Unit,
     onSaved: (ControlsProfile) -> Unit,
+    embedded: Boolean = false,
+    supportsRadialMenu: Boolean = true,
 ) {
     val context = LocalContext.current
     val manager = remember(context) { PluviaApp.inputControlsManager ?: InputControlsManager(context) }
@@ -335,6 +359,8 @@ internal fun PhysicalControllerEditorRoute(
 
     PhysicalControllerConfigSection(
         profile = sourceProfile,
+        embedded = embedded,
+        supportsRadialMenu = supportsRadialMenu,
         layoutsOnly = layoutsOnly,
         steamAppId = container.id.takeIf { it.startsWith("STEAM_") }?.let(ContainerUtils::extractGameIdFromContainerId),
         gameName = gameName,

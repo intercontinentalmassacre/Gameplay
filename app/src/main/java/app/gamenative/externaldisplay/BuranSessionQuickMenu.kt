@@ -1,10 +1,15 @@
 package app.gamenative.externaldisplay
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import app.gamenative.ui.component.QuickMenu
 import app.gamenative.ui.component.QuickMenuAction
+import app.gamenative.ui.component.dialog.GameControllerLayouts
 
 @Composable
 internal fun BuranSessionQuickMenu(
@@ -14,8 +19,32 @@ internal fun BuranSessionQuickMenu(
     modifier: Modifier = Modifier,
     upperScreen: Boolean = false,
 ) {
-    val actions = remember(channel, channel.hudOnLowerScreen, onKeyboard != null) {
+    val appId = channel.appId
+    val canEditController = appId.isNotBlank() && channel.supports("physicalController")
+    var controllerEditor by remember(channel) { mutableStateOf<Int?>(null) }
+    if (controllerEditor != null && canEditController) {
+        Box(modifier) {
+            GameControllerLayouts(
+                appId = appId,
+                gameName = channel.gameName,
+                onDismiss = { controllerEditor = null },
+                layoutsOnly = controllerEditor == QuickMenuAction.CONTROLLER_LAYOUTS,
+                embedded = true,
+                supportsRadialMenu = false,
+                onSaved = { profile ->
+                    channel.updatePhysicalControllerProfile(profile)
+                    controllerEditor = null
+                },
+            )
+        }
+        return
+    }
+    val actions = remember(channel, channel.hudOnLowerScreen, onKeyboard != null, canEditController) {
         buildSet {
+            if (canEditController) {
+                add(QuickMenuAction.CONTROLLER_LAYOUTS)
+                add(QuickMenuAction.EDIT_PHYSICAL_CONTROLLER)
+            }
             if (onKeyboard != null && "keyboard" in channel.capabilities) add(QuickMenuAction.KEYBOARD)
             if ("disableMouse" in channel.capabilities) add(QuickMenuAction.DISABLE_MOUSE)
             if ("touchscreenMode" in channel.capabilities) add(QuickMenuAction.TOUCHSCREEN_MODE)
@@ -35,6 +64,9 @@ internal fun BuranSessionQuickMenu(
                     onDismiss()
                 }
                 QuickMenuAction.KEYBOARD -> onKeyboard?.invoke()
+                QuickMenuAction.CONTROLLER_LAYOUTS, QuickMenuAction.EDIT_PHYSICAL_CONTROLLER -> {
+                    controllerEditor = action
+                }
                 QuickMenuAction.DISABLE_MOUSE -> channel.toggleMouse()
                 QuickMenuAction.TOUCHSCREEN_MODE -> channel.toggleTouchscreen()
                 QuickMenuAction.PERFORMANCE_HUD -> channel.togglePerformanceHud()
@@ -50,6 +82,7 @@ internal fun BuranSessionQuickMenu(
         modifier = modifier,
         externalOverlay = upperScreen,
         availableControllerActions = actions,
+        hasPhysicalController = canEditController,
         exitEnabled = !channel.stopping,
         activeToggleIds = buildSet {
             if (channel.mouseDisabled) add(QuickMenuAction.DISABLE_MOUSE)
@@ -60,10 +93,13 @@ internal fun BuranSessionQuickMenu(
         onPerformanceHudConfigChanged = channel::changePerformanceHudConfig,
         externalPerformanceHudAvailable = channel.supportsPerformanceHud,
         externalMangoHudEnabled = channel.mangoHudEnabled.takeIf { channel.mangoHudAvailable && !channel.hudOnLowerScreen },
-        externalFramegenEnabled = channel.framegenActive.takeIf { channel.supportsFramegen },
+        externalFramegenMultiplier = channel.framegenMultiplier,
+        externalFramegenOptions = channel.framegenMultipliers,
         externalFramegenPending = channel.framegenPending,
         externalFramegenFailed = channel.framegenFailed,
-        onExternalFramegenToggle = channel::toggleFramegen,
+        onExternalFramegenMultiplier = channel::requestFramegenMultiplier,
+        externalScalingMode = channel.scalingMode.takeIf { channel.supports("scaling") },
+        onExternalScalingChanged = channel::setScaling,
         externalFpsLimiterAvailable = "fpsLimit" in channel.capabilities,
         externalFpsLimiterMin = 15,
         fpsLimiterEnabled = channel.fpsLimiterEnabled,
