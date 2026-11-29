@@ -134,6 +134,11 @@ fn execute(args: &[OsString]) -> io::Result<()> {
                 Err(io::Error::other(result.message))
             }
         }
+        [op, artifact, rest @ ..] if op == "bnl-component" => {
+            let report = buran::bnl::component(Path::new(artifact), rest)?;
+            println!("{report}");
+            Ok(())
+        }
         [op, path] if op == "bnl-probe" => {
             println!("{}", buran::bnl::describe(Path::new(path))?);
             Ok(())
@@ -197,7 +202,7 @@ fn execute(args: &[OsString]) -> io::Result<()> {
         [op] if op == "probe" => probe(),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran bnl-run MODE SESSION NATIVE LOADER PROBE CHILD DSO RESOURCE TOKEN TIMEOUT_MS READY_TIMEOUT_MS | buran bnl-probe PATH | buran bnl-xwayland SESSION LOADER RUNTIME | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS [SCOPE:RELATIVE_PATH ...] | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
+            "usage: buran check DIR | buran run DIR /absolute/backend [ARG ...] | buran run-in LOCK_DIR CWD /absolute/backend [ARG ...] | buran bnl-run MODE SESSION NATIVE LOADER PROBE CHILD DSO RESOURCE TOKEN TIMEOUT_MS READY_TIMEOUT_MS | buran bnl-probe PATH | buran bnl-component ARTIFACT [ARG ...] | buran bnl-xwayland SESSION LOADER RUNTIME | buran import-file STAGING RELATIVE_PATH | buran game-dependencies GAME LANGUAGE BITS [SCOPE:RELATIVE_PATH ...] | buran game-requirements EXE | buran game-executable-bits GAME RELATIVE_EXE | buran game-executables GAME | buran publish-component STAGED DESTINATION SIZE SHA256 | buran register-game GAMES STAGING RELATIVE_EXE",
         )),
     }
 }
