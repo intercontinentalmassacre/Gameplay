@@ -33,12 +33,44 @@ static int looks_like(const char *path, const char *name)
         strcmp(path + path_length - name_length, name) == 0;
 }
 
+/* Opt-in dump of argv and the inherited fd table right before exec. */
+static void trace_state(int argc, char **argv, const char *session)
+{
+    if (!getenv("BNL_TRACE") || !session || !session[0])
+        return;
+    char path[512];
+    if (snprintf(path, sizeof(path), "%s/launcher.log", session) < 0)
+        return;
+    int log = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (log < 0)
+        return;
+    char line[640];
+    for (int index = 0; index < argc; index++) {
+        int length = snprintf(line, sizeof(line), "argv[%d]=%s\n", index, argv[index]);
+        if (length > 0)
+            (void) write(log, line, (size_t) length);
+    }
+    for (int descriptor = 0; descriptor < 64; descriptor++) {
+        char entry[64];
+        snprintf(entry, sizeof(entry), "/proc/self/fd/%d", descriptor);
+        char target[512];
+        ssize_t read = readlink(entry, target, sizeof(target) - 1);
+        if (read <= 0)
+            continue;
+        target[read] = '\0';
+        int length = snprintf(line, sizeof(line), "fd %d -> %s\n", descriptor, target);
+        if (length > 0)
+            (void) write(log, line, (size_t) length);
+    }
+    close(log);
+}
 int main(int argc, char **argv)
 {
     /* Xwayland resolves its patched keymap compiler relative to the session. */
     const char *session = getenv("BNL_SESSION");
     if (session && session[0])
         (void) chdir(session);
+    trace_state(argc, argv, session);
 
     const char *loader = getenv("BNL_LAUNCH_LOADER");
     const char *libraries = getenv("BNL_LAUNCH_LIBS");

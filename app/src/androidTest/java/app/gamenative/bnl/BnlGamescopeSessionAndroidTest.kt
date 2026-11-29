@@ -152,6 +152,7 @@ class BnlGamescopeSessionAndroidTest {
             }
         } finally {
             session.resolve("trace.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLTRACE $it") }
+            session.resolve("launcher.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLLAUNCHER $it") }
             session.deleteRecursively()
         }
     }

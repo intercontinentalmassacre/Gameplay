@@ -463,14 +463,19 @@ server accepts a connection and never answers the setup request.
 
 Tracing `accept()` from inside Xwayland is not possible the same way: Xwayland runs
 without the host shim, and preloading it breaks its keymap compiler. The reason is
-symbol interposition: the shim successfully overrides `open`, `stat`, `mkdir`, `bind`
-and `shm_open`, but Xwayland reaches `execl()` through a path the override does not take,
-so the bionic shell tries to load the glibc shim and dies. Gamescope itself is unaffected
-because the shim is preloaded into it, not into its children.
+symbol interposition: the shim overrides `open`, `stat`, `mkdir`, `bind` and `shm_open`,
+but Xwayland reaches `execl()` through a path the override does not take, so the bionic
+shell tries to load the glibc shim and dies.
 
-Further progress needs debugging inside the vendored wlroots/Xwayland pair rather than
-from the outside. The cheapest next step is a Gamescope build from source with wlroots
-logging enabled (the release binary ships without those messages), so the readiness
+The launcher trace does settle the descriptor question: wlroots passes
+`-listenfd 39 -listenfd 40 -displayfd 44`, and at that moment all three are open (two
+sockets and a pipe), so inheritance through the launcher, loader and Xwayland is intact.
+Xwayland therefore starts with valid listening sockets and still never accepts, which
+points at its Wayland-side initialisation rather than at the X11 descriptors.
+
+The remaining debugging needs a Gamescope build from source with wlroots logging enabled;
+the release binary ships without those messages. Until then the PRoot graphics path stays
+the production one.
 path can be traced directly. Until then the PRoot graphics path stays the production one.
 accepting. That keeps the debugging loop short and does not depend on Gamescope.'s
 timing.
