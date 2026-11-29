@@ -25,6 +25,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#define BNL_TRACE_ENABLED (getenv("BNL_TRACE") != 0)
+
 static int looks_like(const char *path, const char *name)
 {
     size_t path_length = path ? strlen(path) : 0;
@@ -82,8 +84,18 @@ int main(int argc, char **argv)
         return 127;
 
     /* Neither program needs the host shim, and their shell cannot load it. */
-    /* Neither program needs the host shim; their shell cannot load it. */
-    unsetenv("LD_PRELOAD");
+    /*
+     * Xwayland runs with the host shim so socket behaviour lands in the trace
+     * file; the shim's execl override keeps the bionic shell out of the way.
+     */
+    const char *preload = getenv("BNL_LAUNCH_PRELOAD");
+    if (!is_xkbcomp && BNL_TRACE_ENABLED && preload && preload[0]) {
+        setenv("LD_PRELOAD", preload, 1);
+        /* Only Xwayland is traced without path rewriting; Gamescope needs it. */
+        setenv("BNL_TRACE_ONLY", "1", 1);
+    } else {
+        unsetenv("LD_PRELOAD");
+    }
 
     char **arguments = calloc((size_t) argc + 8, sizeof(char *));
     if (!arguments)

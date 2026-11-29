@@ -113,6 +113,12 @@ static void trace_event(const char *label, long value)
 }
 static const char *private_dir(void)
 {
+    /* BNL_TRACE_ONLY keeps the process unmodified and only records events. */
+    static int trace_only = -1;
+    if (trace_only < 0)
+        trace_only = getenv("BNL_TRACE_ONLY") ? 1 : 0;
+    if (trace_only)
+        return 0;
     const char *dir = getenv("BNL_SHM_DIR");
     return dir && dir[0] ? dir : 0;
 }
@@ -693,6 +699,7 @@ int pclose(void *stream)
  */
 int execl(const char *path, const char *argument0, ...)
 {
+    trace_event("execl", path ? 1 : 0);
     static int (*real_execv)(const char *, char *const[]);
     static char *(*real_strdup)(const char *);
     if (!real_execv)

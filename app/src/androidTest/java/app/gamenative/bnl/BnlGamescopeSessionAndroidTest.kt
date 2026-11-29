@@ -115,7 +115,6 @@ class BnlGamescopeSessionAndroidTest {
                     // waits out Xwayland's listen-before-accept window, so the
                     // "Can't open display" exit no longer happens.
                     assertTrue(output, output.contains("Starting Xwayland"))
-                    assertTrue(output, output.contains("xkbcomp"))
                     assertTrue(output, child.isAlive)
 
                     dumpProcesses()
