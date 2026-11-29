@@ -440,6 +440,13 @@ in a helper thread, or make `connect()` fail fast instead of queueing, so
 `steamcompmgr` keeps yielding to the compositor loop and retries. Once a client
 handshake succeeds, `-e bnlX11Client true` turns the probe into an assertion.
 
+Dropping wlroots' `-wm <fd>` argument was tried as a cheaper explanation and changed
+nothing, so the launcher forwards it again. The next experiment is to reproduce the
+stall outside Gamescope: run the standalone `bnl-xwayland` diagnostic with the same
+argument set (two `-listenfd`s, `-core`, `-terminate`) and bisect until it stops
+accepting. That keeps the debugging loop short and does not depend on Gamescope.'s
+timing.
+
 What is still missing before this can carry a game: screen capture is unavailable
 because `pipewire: pw_loop_new failed` (the runtime rootfs ships `libpipewire` but no
 `/usr/share/pipewire` config, modules or SPA plugins, so it cannot initialise), glamor
