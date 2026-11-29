@@ -181,13 +181,13 @@ Staging just the probes does not rebuild the `bnl-run` supervisor.
 ## Device result (AYN Thor)
 
 Run on 2026-11-29 from an instrumentation process in the installed application
-context (`app.gameplay.bnltest`, a temporary same-source build whose package
+context (`app.gameplay.bnlverify`, the isolated BNL build whose package
 suffix allowed installation beside the already signed `app.gameplay.debug`):
 
 - device: AYN Thor, `kalama`, Android 13, API 33;
 - target SDK: 36; ABI: `arm64-v8a`; page size: 4096;
-- APK SHA-256: `038de22e66cc0d7d5d68942c3e26983f3542bdce185254e2ef544a8725074ec0`;
-- test APK SHA-256: `ee1d2cea213b55adfbdb969db51eda402277dc44ff9af97b8176cfd838a413f3`.
+- APK SHA-256: `9d9220f81bc6903ade5575da7cf51799b5c23d2b60b272fc49f0ef4c41dfea6f`;
+- test APK SHA-256: `b25770cea34ce637734c3737dbe8e2a275c54ae20d80f343dadb7d7759024cc5`.
 
 Both probes completed all stages in the same run:
 
@@ -202,7 +202,7 @@ The glibc launch used:
 
 ```text
 /data/app/.../lib/arm64/libbnl_ld.so
-  --library-path /data/user/0/app.gameplay.bnltest/files/bnl/<session>:/data/app/.../lib/arm64
+  --library-path /data/user/0/app.gameplay.bnlverify/files/bnl/<session>:/data/app/.../lib/arm64
   --inhibit-cache /data/app/.../lib/arm64/libbnl_probe.so
 ```
 
@@ -212,12 +212,15 @@ SHA-256 values from the report:
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `libburan.so` | `7da72d9b55b576514c2b7aee3ffc515db5c2bdd72f4fdfca4182992b45edd2ac` |
+| `libburan.so` | `94c5149da97e6490ea66546b7294628c3c6229e8ad054fa6e74e2b14cfc17512` |
 | `libbnl_ld.so` | `b1f2738bdb51e6419d7062f96c8a44bd68853698dc5ac624fa6ca9f9b03d456d` |
 | `libbnl_libc.so` | `6ab264fb4e8df9942b0fb75b48fcd5c30b2f081d8dfaa6c25d7be1d3fce5b2ab` |
 | `libbnl_probe.so` | `5a2de48219b76c4ba53b21ec850fc5727b8140f1619f2e73141181732d7065f6` |
 | `libbnl_child.so` | `2b2b03666287be50a0dad82acb02c1084832b35b3997b4d299cb4b4c5b2a0456` |
 | `libbnl_dso.so` | `8461e5bb18fa7e18a9e1018f59fe97ab51bda898e54fe8fbdf820ea79f696a37` |
+| `libbnl_bionic_probe.so` | `925468d4efe8c7f246090880f862ef87c440a3f56d8773bd98308b9dc3d7fd33` |
+| `libbnl_bionic_child.so` | `3a656c13ad193793fcdcf2f2515ee7f1a28dd5367929ec6fc398194cf1cb2f6d` |
+| `libbnl_bionic_dso.so` | `f1d748c970af8a541c7ae93a9850ddfb1bed3b5f7e1e4c12618f337da3b0f17a` |
 
 The same run can be repeated with:
 
@@ -240,9 +243,14 @@ device. Those error paths are covered by host tests.
 ## Host checks performed
 
 ```sh
-cd buran/native
-cargo test --locked --test bnl_stage1 -- --test-threads=1
+cargo test --manifest-path buran/native/Cargo.toml --locked --offline -- --test-threads=1
+cargo clippy --manifest-path buran/native/Cargo.toml --locked --offline --all-targets
 ```
+
+The isolated BNL branch passed 31 Rust tests (13 for BNL). Clippy completed
+with three existing warnings in `game_dependencies.rs`. The modified Rust
+files pass `rustfmt --check`; the crate-wide check still reports pre-existing
+formatting differences in `game_dependencies.rs`.
 
 The integration test builds host Bionic-like and glibc-like probes from the
 same C sources and exercises:
