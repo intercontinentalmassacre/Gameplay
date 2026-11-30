@@ -47,6 +47,14 @@ static void trace_state(int argc, char **argv, const char *session)
     if (log < 0)
         return;
     char line[640];
+    extern char **environ;
+    for (char **entry = environ; *entry; entry++) {
+        const char *equals = strchr(*entry, '=');
+        int name_length = equals ? (int) (equals - *entry) : (int) strlen(*entry);
+        int written = snprintf(line, sizeof(line), "ENV %.*s\\n", name_length, *entry);
+        if (written > 0)
+            (void) write(log, line, (size_t) written);
+    }
     const char *wayland_socket = getenv("WAYLAND_SOCKET");
     if (wayland_socket) {
         int fd = atoi(wayland_socket);
@@ -146,7 +154,40 @@ int main(int argc, char **argv)
     if (!is_xkbcomp && getenv("BNL_LAUNCH_WAIT")) {
         pid_t child = fork();
         if (child == 0) {
-            /* Inherited sockets must survive exec even if someone set FD_CLOEXEC. */
+            /* Gamescope exposes its own display; use it when the preconnected fd is gone. */
+    if (!is_xkbcomp) {
+        const char *own_display = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+        const char *old_display = getenv("WAYLAND_DISPLAY");
+        if (own_display && own_display[0])
+            setenv("WAYLAND_DISPLAY", own_display, 1);
+        if (BNL_TRACE_ENABLED && session && session[0]) {
+            char probe[512];
+            int length = snprintf(probe, sizeof(probe), "%s/env.log", session);
+            int log = length > 0 ? open(probe, O_WRONLY | O_CREAT | O_APPEND, 0600) : -1;
+            if (log >= 0) {
+                char line[768];
+                int written = snprintf(line, sizeof(line),
+                    "GAMESCOPE_WAYLAND_DISPLAY=%s WAYLAND_DISPLAY=%s XDG_RUNTIME_DIR=%s\\n",
+                    own_display ? own_display : "(null)",
+                    old_display ? old_display : "(null)",
+                    runtime_dir ? runtime_dir : "(null)");
+                if (written > 0)
+                    (void) write(log, line, (size_t) written);
+                if (own_display && runtime_dir) {
+                    char socket_path[512];
+                    snprintf(socket_path, sizeof(socket_path), "%s/%s", runtime_dir, own_display);
+                    written = snprintf(line, sizeof(line), "socket %s exists=%d\\n",
+                        socket_path, access(socket_path, 0) == 0 ? 1 : 0);
+                    if (written > 0)
+                        (void) write(log, line, (size_t) written);
+                }
+                close(log);
+            }
+        }
+    }
+
+    /* Inherited sockets must survive exec even if someone set FD_CLOEXEC. */
     if (!is_xkbcomp) {
         const char *socket_value = getenv("WAYLAND_SOCKET");
         if (socket_value) {
@@ -191,6 +232,39 @@ int main(int argc, char **argv)
                 }
             }
             return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        }
+    }
+
+    /* Gamescope exposes its own display; use it when the preconnected fd is gone. */
+    if (!is_xkbcomp) {
+        const char *own_display = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+        const char *old_display = getenv("WAYLAND_DISPLAY");
+        if (own_display && own_display[0])
+            setenv("WAYLAND_DISPLAY", own_display, 1);
+        if (BNL_TRACE_ENABLED && session && session[0]) {
+            char probe[512];
+            int length = snprintf(probe, sizeof(probe), "%s/env.log", session);
+            int log = length > 0 ? open(probe, O_WRONLY | O_CREAT | O_APPEND, 0600) : -1;
+            if (log >= 0) {
+                char line[768];
+                int written = snprintf(line, sizeof(line),
+                    "GAMESCOPE_WAYLAND_DISPLAY=%s WAYLAND_DISPLAY=%s XDG_RUNTIME_DIR=%s\\n",
+                    own_display ? own_display : "(null)",
+                    old_display ? old_display : "(null)",
+                    runtime_dir ? runtime_dir : "(null)");
+                if (written > 0)
+                    (void) write(log, line, (size_t) written);
+                if (own_display && runtime_dir) {
+                    char socket_path[512];
+                    snprintf(socket_path, sizeof(socket_path), "%s/%s", runtime_dir, own_display);
+                    written = snprintf(line, sizeof(line), "socket %s exists=%d\\n",
+                        socket_path, access(socket_path, 0) == 0 ? 1 : 0);
+                    if (written > 0)
+                        (void) write(log, line, (size_t) written);
+                }
+                close(log);
+            }
         }
     }
 

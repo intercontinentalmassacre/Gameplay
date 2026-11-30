@@ -613,6 +613,32 @@ void abort(void)
 }
 __attribute__((constructor)) static void check_wayland_socket(void)
 {
+    {
+        static open_fn real_env_open;
+        const char *dir = getenv("BNL_SHM_DIR");
+        if (dir && dir[0]) {
+            if (!real_env_open)
+                real_env_open = (open_fn) dlsym(RTLD_NEXT, "open");
+            if (real_env_open) {
+                char path[512];
+                if (snprintf(path, sizeof(path), "%s/xwayland-env.log", dir) > 0) {
+                    int log = real_env_open(path, 1 | 0100 | 02000, 0600);
+                    if (log >= 0) {
+                        extern char **environ;
+                        for (char **entry = environ; *entry; entry++) {
+                            const char *equals = strchr(*entry, 61);
+                            int name_length = equals ? (int) (equals - *entry) : (int) strlen(*entry);
+                            char line[512];
+                            int written = snprintf(line, sizeof(line), "ENV %.*s\\n", name_length, *entry);
+                            if (written > 0)
+                                (void) write(log, line, (bnl_size_t) written);
+                        }
+                        close(log);
+                    }
+                }
+            }
+        }
+    }
     const char *value = getenv("WAYLAND_SOCKET");
     if (!value) {
         trace_event("wayland-socket", -1);
