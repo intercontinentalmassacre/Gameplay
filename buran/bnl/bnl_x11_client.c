@@ -145,6 +145,19 @@ int main(int argc, char **argv)
         close(fd);
         return 1;
     }
+    if (reply[0] == 0) {
+        unsigned reason_length = reply[1];
+        char reason[256];
+        ssize_t reason_bytes = reason_length ? read(fd, reason, sizeof(reason)) : 0;
+        if (reason_bytes > 0) {
+            reason[reason_bytes < (ssize_t) sizeof(reason) ? reason_bytes : (ssize_t) sizeof(reason) - 1] = 0;
+            printf("client setup refused: %s\n", reason);
+        } else {
+            printf("client setup refused (no reason)\n");
+        }
+        close(fd);
+        return 1;
+    }
     unsigned additional = (unsigned) reply[6] | ((unsigned) reply[7] << 8);
     unsigned char *body = malloc(additional * 4u + 1u);
     long body_bytes = 0;
