@@ -185,6 +185,47 @@ static int rewrite_tmp(const char *path, char *buffer, bnl_size_t size)
     return 0;
 }
 
+/* Maps guest prefixes ("/opt/buran=<session>/...") declared in BNL_ROOT_MAP. */
+static int map_root_path(const char *path, char *buffer, bnl_size_t size)
+{
+    const char *map = getenv("BNL_ROOT_MAP");
+    if (!map || !map[0] || !path || path[0] != '/')
+        return -1;
+    const char *cursor = map;
+    while (*cursor) {
+        const char *end = strchr(cursor, ';');
+        bnl_size_t length = end ? (bnl_size_t) (end - cursor) : strlen(cursor);
+        const char *equals = 0;
+        for (bnl_size_t index = 0; index < length; index++)
+            if (cursor[index] == '=')
+                equals = cursor + index;
+        if (equals && equals != cursor) {
+            bnl_size_t guest_length = (bnl_size_t) (equals - cursor);
+            if (memcmp(path, cursor, guest_length) == 0 &&
+                (path[guest_length] == '/' || path[guest_length] == '\0')) {
+                const char *host = equals + 1;
+                bnl_size_t host_length = length - guest_length - 1;
+                int written = snprintf(buffer, size, "%.*s%s", (int) host_length, host,
+                    path + guest_length);
+                if (written < 0 || (bnl_size_t) written >= size)
+                    return -1;
+                make_dirs(buffer);
+                return 0;
+            }
+        }
+        if (!end)
+            break;
+        cursor = end + 1;
+    }
+    return -1;
+}
+
+static int rewrite_path(const char *path, char *buffer, bnl_size_t size)
+{
+    if (map_root_path(path, buffer, size) == 0)
+        return 0;
+    return rewrite_tmp(path, buffer, size);
+}
 static int valid_shm_name(const char *name)
 {
     return name && name[0] == '/' && name[1] != '\0' && !strchr(name + 1, '/');
@@ -270,7 +311,7 @@ int open(const char *path, int flags, ...)
 
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0)
         use = mapped;
     return real_open(use, flags, mode);
 }
@@ -291,7 +332,7 @@ int open64(const char *path, int flags, ...)
 
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0)
         use = mapped;
     return real_open64(use, flags, mode);
 }
@@ -307,7 +348,7 @@ int unlink(const char *path)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0)
         use = mapped;
     return real_unlink(use);
 }
@@ -321,7 +362,7 @@ int mkdir(const char *path, unsigned int mode)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0)
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0)
         use = mapped;
     return mkdir_call(use, mode);
 }
@@ -340,7 +381,7 @@ int bind(int descriptor, const void *address, unsigned int length)
     if (unix_address && unix_address->family == AF_UNIX &&
         length > sizeof(unsigned short)) {
         char mapped[512];
-        if (rewrite_tmp(unix_address->path, mapped, sizeof(mapped)) == 0) {
+        if (rewrite_path(unix_address->path, mapped, sizeof(mapped)) == 0) {
             bnl_size_t path_length = strlen(mapped);
             if (path_length < PATH_LIMIT) {
                 struct bnl_sockaddr_un rewritten;
@@ -378,7 +419,7 @@ int connect(int descriptor, const void *address, unsigned int length)
     }
 
     char mapped[512];
-    if (rewrite_tmp(unix_address->path, mapped, sizeof(mapped)) == 0) {
+    if (rewrite_path(unix_address->path, mapped, sizeof(mapped)) == 0) {
         bnl_size_t path_length = strlen(mapped);
         if (path_length < PATH_LIMIT) {
             struct bnl_sockaddr_un rewritten;
@@ -415,7 +456,7 @@ int access(const char *path, int mode)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0) {
         ensure_parent_dir(mapped);
         use = mapped;
     }
@@ -433,7 +474,7 @@ int stat(const char *path, void *info)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0) {
         ensure_parent_dir(mapped);
         use = mapped;
     }
@@ -451,7 +492,7 @@ int lstat(const char *path, void *info)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0) {
         ensure_parent_dir(mapped);
         use = mapped;
     }
@@ -501,7 +542,7 @@ int stat64(const char *path, void *info)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0) {
         ensure_parent_dir(mapped);
         use = mapped;
     }
@@ -519,7 +560,7 @@ int lstat64(const char *path, void *info)
     }
     char mapped[512];
     const char *use = path;
-    if (rewrite_tmp(path, mapped, sizeof(mapped)) == 0) {
+    if (rewrite_path(path, mapped, sizeof(mapped)) == 0) {
         ensure_parent_dir(mapped);
         use = mapped;
     }
