@@ -190,7 +190,11 @@ class GameplayLaunchActivity : Activity() {
         }
         val cpuBundle = intent.getBundleExtra(BuranCpuSelection.EXTRA).takeIf { isBuranEmbedded }
         val cpu = BuranCpuSelection.resolve(this, cpuBundle)
+        val nativeLoader = intent.getBooleanExtra("bnlLaunch", false)
         val engine = when {
+            // The BNL runtime has no PRoot, so prefer the bionic Wine engine when it can take the game.
+            nativeLoader && request.game.bits == 64 && bionicSteam == null &&
+                cpu.fexSystem32 != null && WindowsProbe.runtimeAvailable(this) -> WindowsEngine.FEX
             request.game.bits == 64 && bionicSteam == null && request.steamAppId == null &&
                 cpu.fexSystem32 != null && WindowsProbe.runtimeAvailable(this) -> WindowsEngine.FEX
             request.game.bits == 64 -> WindowsEngine.BOX64
@@ -205,7 +209,7 @@ class GameplayLaunchActivity : Activity() {
                 this, request, desktop = isBuranEmbedded && intent.getBooleanExtra("wineDesktop", false),
                 engine = engine, gameDxvk = bionicSteam == null && engine == WindowsEngine.BOX64,
                 gameArguments = if (isBuranEmbedded) intent.getStringArrayListExtra("gameArguments").orEmpty() else emptyList(),
-                nativeLoader = intent.getBooleanExtra("bnlLaunch", false),
+                nativeLoader = nativeLoader,
                 onLaunchRejected = ::fail,
                 readyToDispatch = { window.decorView.windowVisibility == View.VISIBLE },
             ) { gameIntent ->
