@@ -202,6 +202,7 @@ class GameplayLaunchActivity : Activity() {
             request.game.bits == 64 -> WindowsEngine.BOX64
             else -> WindowsEngine.BOX86
         }
+        android.util.Log.i("BuranEngine", "engine=$engine assigned=$assigned fexRuntime=${WindowsProbe.runtimeAvailable(this)} bnl=$nativeLoader")
         if (bionicSteam == null && engine !in WindowsEngine.available()) {
             fail("Транслятор для ${request.game.bits}-битной игры недоступен")
             return
