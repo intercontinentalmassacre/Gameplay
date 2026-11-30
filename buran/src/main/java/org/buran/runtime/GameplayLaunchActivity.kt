@@ -205,6 +205,7 @@ class GameplayLaunchActivity : Activity() {
                 this, request, desktop = isBuranEmbedded && intent.getBooleanExtra("wineDesktop", false),
                 engine = engine, gameDxvk = bionicSteam == null && engine == WindowsEngine.BOX64,
                 gameArguments = if (isBuranEmbedded) intent.getStringArrayListExtra("gameArguments").orEmpty() else emptyList(),
+                nativeLoader = intent.getBooleanExtra("bnlLaunch", false),
                 onLaunchRejected = ::fail,
                 readyToDispatch = { window.decorView.windowVisibility == View.VISIBLE },
             ) { gameIntent ->

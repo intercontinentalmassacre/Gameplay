@@ -96,21 +96,28 @@ internal object GamescopeRuntime {
 
     fun watchGameWindow(
         process: Process, x11: Map<String, String>, executable: String, desktop: Boolean = false
-    ): GamescopeGameWindow {
-        val session = checkNotNull(sessions[process]) { "Сессия Gamescope не запущена" }
+    ): GamescopeGameWindow? {
+        val session = sessions[process] ?: return null
         return session.x11.watchGameWindow(x11.getValue("BURAN_X11_SOCKET"), executable, desktop)
     }
 
     fun setFpsLimit(process: Process, x11: Map<String, String>, fps: Int) {
-        checkNotNull(sessions[process]).x11.setFpsLimit(x11.getValue("BURAN_X11_SOCKET"), fps)
+        val session = sessions[process] ?: return
+        session.x11.setFpsLimit(x11.getValue("BURAN_X11_SOCKET"), fps)
     }
 
     fun watchPresentFrames(
         process: Process, x11: Map<String, String>, executable: String, desktop: Boolean,
-    ): GamescopePresentFrames? =
-        checkNotNull(sessions[process]).x11.watchPresentFrames(x11.getValue("BURAN_X11_SOCKET"), executable, desktop)
+    ): GamescopePresentFrames? {
+        val session = sessions[process] ?: return null
+        return session.x11.watchPresentFrames(x11.getValue("BURAN_X11_SOCKET"), executable, desktop)
+    }
 
     fun stop(process: Process) {
+        if (NativeGamescopeRuntime.owns(process)) {
+            NativeGamescopeRuntime.stop(process)
+            return
+        }
         val session = sessions.remove(process) ?: return
         var interrupted = Thread.interrupted()
         fun waitForExit(millis: Long): Boolean {

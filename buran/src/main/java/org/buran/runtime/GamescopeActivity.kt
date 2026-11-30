@@ -32,6 +32,7 @@ import org.buran.runtime.display.GamescopeGameWindow
 import org.buran.runtime.display.StandaloneMouse
 import org.buran.runtime.display.GamescopeHostView
 import org.buran.runtime.display.GamescopeRuntime
+import org.buran.runtime.display.NativeGamescopeRuntime
 import org.buran.runtime.display.GamescopePresentFrames
 import org.buran.runtime.display.GuestScreenSize
 import org.buran.runtime.hud.GamescopePerformanceHud
@@ -247,14 +248,23 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     runOnUiThread { if (!closing) status.stage("Подготовка экрана Gamescope…") }
                 }
                 val guestSize = GuestScreenSize.parse(intent.getStringExtra(GuestScreenSize.EXTRA))
-                val process = GamescopeRuntime.start(applicationContext, view.runtimeDirectory, view.displayName,
-                    sharedPixmaps = bionicSteam != null && game != null, guestSize = guestSize)
+                val nativeLoader = intent.getBooleanExtra("bnlLaunch", false)
+                val process = if (nativeLoader) {
+                    NativeGamescopeRuntime.start(applicationContext, view.runtimeDirectory, view.displayName, guestSize)
+                } else {
+                    GamescopeRuntime.start(applicationContext, view.runtimeDirectory, view.displayName,
+                        sharedPixmaps = bionicSteam != null && game != null, guestSize = guestSize)
+                }
                 compositor = process
                 if (closing || stopRequested || hostFailure != null) return@thread
-                val x11 = GamescopeRuntime.awaitX11(
-                    applicationContext, process,
-                    wineDrawsDesktopFrames = desktop && (bionicSteam != null || engine == WindowsEngine.FEX) && !dxvkCheck,
-                )
+                val x11 = if (nativeLoader) {
+                    NativeGamescopeRuntime.awaitX11(process)
+                } else {
+                    GamescopeRuntime.awaitX11(
+                        applicationContext, process,
+                        wineDrawsDesktopFrames = desktop && (bionicSteam != null || engine == WindowsEngine.FEX) && !dxvkCheck,
+                    )
+                }
                 if (closing || stopRequested || hostFailure != null) return@thread
                 if (game != null && !dxvkCheck && bionicSteam == null) {
                     gameExit = File.createTempFile("buran-exit-", ".bin", File(x11.getValue("XAUTHORITY")).parentFile!!)
@@ -1111,14 +1121,14 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
             engine: WindowsEngine = WindowsEngine.selected(activity), requiresMono: Boolean = false,
             gameDxvk: Boolean = false, events: ResultReceiver? = null, pauseInBackground: Boolean = true,
             gameArguments: List<String> = emptyList(), containerId: String? = null, standaloneMouse: Boolean = false,
-            windowExecutable: String? = null,
+            windowExecutable: String? = null, nativeLoader: Boolean = false,
             onLaunchRejected: (String) -> Unit = { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() },
             readyToDispatch: () -> Boolean = { activity.hasWindowFocus() },
             startActivity: (Intent) -> Unit = { activity.startActivity(it) },
         ) = launch(
             activity, desktop = desktop, engine = engine, requiresMono = requiresMono, gameDxvk = gameDxvk,
             events = events, pauseInBackground = pauseInBackground, gameArguments = gameArguments, standaloneMouse = standaloneMouse,
-            external = request, containerId = containerId, windowExecutable = windowExecutable,
+            external = request, containerId = containerId, windowExecutable = windowExecutable, nativeLoader = nativeLoader,
             onLaunchRejected = onLaunchRejected, readyToDispatch = readyToDispatch, startActivity = startActivity,
         )
 
@@ -1128,7 +1138,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
             gameDxvk: Boolean = false, events: ResultReceiver? = null, pauseInBackground: Boolean = true,
             gameArguments: List<String> = emptyList(), external: ExternalWindowsLaunch? = null,
             containerId: String? = null, standaloneMouse: Boolean = false,
-            windowExecutable: String? = null,
+            windowExecutable: String? = null, nativeLoader: Boolean = false,
             onLaunchRejected: (String) -> Unit = { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() },
             readyToDispatch: () -> Boolean = { activity.hasWindowFocus() },
             startActivity: (Intent) -> Unit = { activity.startActivity(it) },
@@ -1167,6 +1177,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 .putExtra(eventsExtra, events?.platformReceiver())
                 .putExtra(pauseInBackgroundExtra, pauseInBackground)
                 .putStringArrayListExtra(gameArgumentsExtra, arguments)
+            if (nativeLoader) request.putExtra("bnlLaunch", true)
             if (windowExecutable != null) request.putExtra(windowExecutableExtra, windowExecutable)
             if (launchGame != null) request.putExtra(GameLaunchResult.GAME_ID, launchGame.id)
                 .putExtra("gameExe", launchGame.exe).putExtra("gameBits", launchGame.bits)
