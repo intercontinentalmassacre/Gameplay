@@ -93,7 +93,6 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["BNL_SHM_DIR"] = session.path
                     environment()["BNL_SESSION"] = session.path
                     environment()["BNL_TRACE"] = "1"
-                    environment()["BNL_LAUNCH_WAIT"] = "1"
                     environment()["BNL_LAUNCH_LOADER"] = loader.path
                     environment()["BNL_LAUNCH_LIBS"] = "${session.path}:${root.path}/usr/lib"
                     environment()["BNL_LAUNCH_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
@@ -156,7 +155,8 @@ class BnlGamescopeSessionAndroidTest {
             session.resolve("trace.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLTRACE $it") }
             session.resolve("launcher.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLLAUNCHER $it") }
             session.resolve("xwayland-exit.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLEXIT $it") }
-            session.resolve("xwayland-stderr.log").takeIf { it.isFile }?.readLines()?.takeLast(20)?.forEach { println("BNLERR $it") }
+            session.resolve("xwayland-stderr.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLERR $it") }
+            session.resolve("abort.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLABORT $it") }
             session.deleteRecursively()
         }
     }

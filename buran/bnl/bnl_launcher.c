@@ -47,6 +47,26 @@ static void trace_state(int argc, char **argv, const char *session)
     if (log < 0)
         return;
     char line[640];
+    const char *wayland_socket = getenv("WAYLAND_SOCKET");
+    if (wayland_socket) {
+        int fd = atoi(wayland_socket);
+        char entry[64];
+        snprintf(entry, sizeof(entry), "/proc/self/fd/%d", fd);
+        char target[512];
+        ssize_t size = readlink(entry, target, sizeof(target) - 1);
+        if (size > 0) {
+            target[size] = 0;
+            int length = snprintf(line, sizeof(line), "WAYLAND_SOCKET=%s -> %s\\n", wayland_socket, target);
+            if (length > 0)
+                (void) write(log, line, (size_t) length);
+        } else {
+            int length = snprintf(line, sizeof(line), "WAYLAND_SOCKET=%s -> unreadable\\n", wayland_socket);
+            if (length > 0)
+                (void) write(log, line, (size_t) length);
+        }
+    } else {
+        (void) write(log, "WAYLAND_SOCKET unset\\n", 21);
+    }
     for (int index = 0; index < argc; index++) {
         int length = snprintf(line, sizeof(line), "argv[%d]=%s\n", index, argv[index]);
         if (length > 0)
@@ -126,7 +146,20 @@ int main(int argc, char **argv)
     if (!is_xkbcomp && getenv("BNL_LAUNCH_WAIT")) {
         pid_t child = fork();
         if (child == 0) {
-            if (!is_xkbcomp && BNL_TRACE_ENABLED && session && session[0]) {
+            /* Inherited sockets must survive exec even if someone set FD_CLOEXEC. */
+    if (!is_xkbcomp) {
+        const char *socket_value = getenv("WAYLAND_SOCKET");
+        if (socket_value) {
+            int descriptor = atoi(socket_value);
+            if (descriptor > 2) {
+                int flags = fcntl(descriptor, F_GETFD);
+                if (flags >= 0)
+                    (void) fcntl(descriptor, F_SETFD, flags & ~FD_CLOEXEC);
+            }
+        }
+    }
+
+    if (!is_xkbcomp && BNL_TRACE_ENABLED && session && session[0]) {
         char stderr_path[512];
         if (snprintf(stderr_path, sizeof(stderr_path), "%s/xwayland-stderr.log", session) > 0) {
             int log = open(stderr_path, O_WRONLY | O_CREAT | O_APPEND, 0600);
@@ -158,6 +191,19 @@ int main(int argc, char **argv)
                 }
             }
             return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        }
+    }
+
+    /* Inherited sockets must survive exec even if someone set FD_CLOEXEC. */
+    if (!is_xkbcomp) {
+        const char *socket_value = getenv("WAYLAND_SOCKET");
+        if (socket_value) {
+            int descriptor = atoi(socket_value);
+            if (descriptor > 2) {
+                int flags = fcntl(descriptor, F_GETFD);
+                if (flags >= 0)
+                    (void) fcntl(descriptor, F_SETFD, flags & ~FD_CLOEXEC);
+            }
         }
     }
 

@@ -40,7 +40,14 @@ extern bnl_size_t strlen(const char *text);
 extern char *strchr(const char *text, int character);
 extern int memcmp(const void *left, const void *right, bnl_size_t size);
 extern void *memcpy(void *destination, const void *source, bnl_size_t size);
+extern void *memset(void *destination, int value, bnl_size_t size);
 extern int *__errno_location(void);
+extern int getpid(void);
+extern int atoi(const char *text);
+extern int fcntl(int descriptor, int command, ...);
+extern int getsockopt(int descriptor, int level, int name, void *value, unsigned int *length);
+extern int getpeername(int descriptor, void *address, unsigned int *length);
+extern int unsetenv(const char *name);
 extern void free(void *pointer);
 extern void _exit(int status) __attribute__((noreturn));
 extern long write(int descriptor, const void *buffer, unsigned long length);
@@ -106,7 +113,7 @@ static void trace_event(const char *label, long value)
     if (descriptor < 0)
         return;
     char line[160];
-    int length = snprintf(line, sizeof(line), "%s %ld\n", label, value);
+    int length = snprintf(line, sizeof(line), "%d %s %ld\n", getpid(), label, value);
     if (length > 0)
         (void) write(descriptor, line, (bnl_size_t) length);
     close(descriptor);
@@ -517,6 +524,112 @@ int lstat64(const char *path, void *info)
     }
     return real_lstat64(use, info);
 }
+static void abort_log(const char *text)
+{
+    static open_fn real_open;
+    const char *dir = getenv("BNL_SHM_DIR");
+    if (!dir || !dir[0])
+        return;
+    if (!real_open)
+        real_open = (open_fn) dlsym(RTLD_NEXT, "open");
+    if (!real_open)
+        return;
+    char path[512];
+    if (snprintf(path, sizeof(path), "%s/abort.log", dir) < 0)
+        return;
+    int descriptor = real_open(path, 1 | 0100 | 02000, 0600);
+    if (descriptor < 0)
+        return;
+    (void) write(descriptor, text, strlen(text));
+    (void) write(descriptor, "\n", 1);
+    close(descriptor);
+}
+
+void __assert_fail(const char *assertion, const char *file, unsigned int line,
+    const char *function)
+{
+    static void (*real_assert_fail)(const char *, const char *, unsigned int, const char *);
+    if (!real_assert_fail)
+        real_assert_fail = (void (*)(const char *, const char *, unsigned int, const char *))
+            dlsym(RTLD_NEXT, "__assert_fail");
+    char message[512];
+    if (snprintf(message, sizeof(message), "ASSERT %s at %s:%u (%s)", assertion,
+            file ? file : "?", line, function ? function : "?") > 0)
+        abort_log(message);
+    if (real_assert_fail)
+        real_assert_fail(assertion, file, line, function);
+    _exit(134);
+}
+
+struct bnl_dl_info {
+    const char *filename;
+    void *base;
+    const char *symbol;
+    void *address;
+};
+
+extern int dladdr(const void *address, void *info);
+extern int backtrace(void **buffer, int size);
+extern void backtrace_symbols_fd(void *const *buffer, int size, int descriptor);
+
+void abort(void)
+{
+    void *frames[32];
+    int count = backtrace(frames, 32);
+    char buffer[256];
+    int length = snprintf(buffer, sizeof(buffer), "ABORT caller=%p frames=%d", __builtin_return_address(0), count);
+    if (length > 0) {
+        struct bnl_dl_info info;
+        memset(&info, 0, sizeof(info));
+        if (dladdr(__builtin_return_address(0), &info) != 0) {
+            int extra = snprintf(buffer + length, sizeof(buffer) - (bnl_size_t) length,
+                " at %s+%s", info.filename ? info.filename : "?",
+                info.symbol ? info.symbol : "?");
+            if (extra > 0)
+                length += extra;
+        }
+        abort_log(buffer);
+    }
+    {
+        static open_fn real_open;
+        const char *dir = getenv("BNL_SHM_DIR");
+        if (dir && dir[0] && (real_open || (real_open = (open_fn) dlsym(RTLD_NEXT, "open")) != 0)) {
+            char path[512];
+            if (snprintf(path, sizeof(path), "%s/abort.log", dir) > 0) {
+                int descriptor = real_open(path, 1 | 0100 | 02000, 0600);
+                if (descriptor >= 0) {
+                    backtrace_symbols_fd(frames, count, descriptor);
+                    close(descriptor);
+                }
+            }
+        }
+    }
+    static void (*real_abort)(void);
+    if (!real_abort)
+        real_abort = (void (*)(void)) dlsym(RTLD_NEXT, "abort");
+    if (real_abort)
+        real_abort();
+    _exit(134);
+}
+__attribute__((constructor)) static void check_wayland_socket(void)
+{
+    const char *value = getenv("WAYLAND_SOCKET");
+    if (!value) {
+        trace_event("wayland-socket", -1);
+        return;
+    }
+    int descriptor = atoi(value);
+    trace_event("wayland-fd", descriptor);
+    trace_event("wayland-flags", fcntl(descriptor, 1));
+    int type = -1;
+    unsigned int type_length = sizeof(type);
+    trace_event("wayland-type",
+        getsockopt(descriptor, 1, 3, &type, &type_length) == 0 ? type : -errno);
+    char address[128];
+    unsigned int address_length = sizeof(address);
+    trace_event("wayland-peer",
+        getpeername(descriptor, address, &address_length) == 0 ? 0 : -errno);
+}
 void *XOpenDisplay(const char *name)
 {
     static void *(*real_open_display)(const char *);
@@ -750,6 +863,8 @@ int execl(const char *path, const char *argument0, ...)
             }
         }
     }
+    /* A bionic program cannot load the glibc shim; keep the child environment clean. */
+    unsetenv("LD_PRELOAD");
     return real_execv(path, arguments);
 }
 int drmGetDeviceFromDevId(bnl_dev_t dev_id, unsigned int flags, void **device)

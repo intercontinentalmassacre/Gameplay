@@ -112,3 +112,20 @@ packaged Xwayland after readiness. The next probe needs a backtrace: either enab
 `debuggerd` tombstone collection for the app process, or reproduce the abort by
 starting the same Xwayland standalone through the supervisor with a client
 connection.
+
+## Root cause chain (device, instrumented build)
+
+```
+BNLLAUNCHER WAYLAND_SOCKET=35 -> socket:[...]        (launcher still has it)
+BNLTRACE <xwayland pid> wayland-socket -1            (Xwayland does not)
+BNLERR could not connect to wayland server
+BNLERR (EE) Fatal server error: Couldn't add screen
+BNLEXIT exit status=-1 signal=6                      (AbortServer->OsAbort under -core)
+```
+
+Xwayland fails to reach Gamescope over Wayland, so screen creation fails, and because
+wlroots passes `-core` the fatal-error path aborts instead of exiting. The socket exists
+in the launcher, so the descriptor is fine; the `WAYLAND_SOCKET` variable is lost between
+the launcher and the Xwayland process. Next probe: compare `environ` at launcher exec and
+inside Xwayland's constructor (or pass the variable explicitly through the loader call) to
+find who drops it.
