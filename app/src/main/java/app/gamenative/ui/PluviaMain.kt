@@ -137,6 +137,7 @@ import app.gamenative.utils.ContainerUtils
 import app.gamenative.localgames.AppImageRuntime
 import app.gamenative.localgames.BuranCloudPaths
 import app.gamenative.localgames.BuranGameLaunch
+import org.buran.runtime.BnlLaunchActivity
 import app.gamenative.localgames.BURAN_CONTROLLER_INPUT
 import app.gamenative.localgames.BURAN_PHYSICAL_CONTROLLER
 import app.gamenative.localgames.buranControllerBindings
@@ -2642,6 +2643,16 @@ private fun preLaunchApp(
         }
 
         val supportsBuran = gameSource == GameSource.CUSTOM_GAME || gameSource == GameSource.STEAM
+        if (!bootToContainer && !useTemporaryOverride && supportsBuran &&
+            BuranGameLaunch.selection(context, appId) == BuranGameLaunch.Runtime.BNL
+        ) {
+            setLoadingDialogVisible(false)
+            context.startActivity(
+                android.content.Intent(context, BnlLaunchActivity::class.java)
+                    .putExtra("appId", appId),
+            )
+            return@launch
+        }
         if (!bootToContainer && !useTemporaryOverride && supportsBuran &&
             launchWithBuran != null && BuranGameLaunch.isSelected(context, appId)
         ) {

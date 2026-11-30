@@ -2106,6 +2106,7 @@
     <string name="buran_client_offline">Disable Steam offline mode for this game to launch it with the Steam client.</string>
     <string name="local_runtime_default">Winlator</string>
     <string name="local_runtime_buran">Buran</string>
+    <string name="local_runtime_bnl">Buran BNL (без PRoot)</string>
     <string name="local_runtime_buran_proton">Buran with installed Proton</string>
     <string name="local_runtime_buran_proton_version">Buran with %1$s</string>
     <string name="local_runtime_buran_proton_description">Use the installed Android ARM64EC Proton selected in Edit container. The Buran Wine prefix is kept separately.</string>

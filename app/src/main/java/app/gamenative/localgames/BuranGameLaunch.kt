@@ -30,14 +30,21 @@ internal object BuranGameLaunch {
     private const val WINE_DESKTOP = "wine-desktop:"
     private const val FRAMEGEN_2X = "framegen-2x:"
     private const val FRAMEGEN_MULTIPLIER = "framegen-multiplier:"
-    enum class Runtime { WINLATOR, BURAN }
+    private const val BNL = "bnl:"
+    enum class Runtime { WINLATOR, BURAN, BNL }
     fun isAvailable(): Boolean = BuildConfig.MODERN_ANDROID && "arm64-v8a" in Build.SUPPORTED_ABIS
 
     fun isSelected(context: Context, appId: String): Boolean =
-        isAvailable() && context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(appId, false)
+        isAvailable() && selection(context, appId) != Runtime.WINLATOR
 
     fun selection(context: Context, appId: String): Runtime {
-        return if (isSelected(context, appId)) Runtime.BURAN else Runtime.WINLATOR
+        if (!isAvailable()) return Runtime.WINLATOR
+        val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        return when {
+            preferences.getBoolean(BNL + appId, false) -> Runtime.BNL
+            preferences.getBoolean(appId, false) -> Runtime.BURAN
+            else -> Runtime.WINLATOR
+        }
     }
 
     private fun previouslyUsedSteam(context: Context, appId: String) =
@@ -46,7 +53,7 @@ internal object BuranGameLaunch {
     fun observeSelection(context: Context, appId: String): Flow<Runtime> = callbackFlow {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == appId) {
+            if (key == null || key == appId || key == BNL + appId) {
                 trySend(selection(context, appId))
             }
         }
@@ -57,7 +64,13 @@ internal object BuranGameLaunch {
 
     fun select(context: Context, appId: String, runtime: Runtime) {
         val editor = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-        if (runtime != Runtime.WINLATOR) editor.putBoolean(appId, true) else editor.remove(appId)
+        editor.remove(appId)
+        editor.remove(BNL + appId)
+        when (runtime) {
+            Runtime.BNL -> editor.putBoolean(BNL + appId, true)
+            Runtime.BURAN -> editor.putBoolean(appId, true)
+            Runtime.WINLATOR -> Unit
+        }
         editor.remove(STEAM_CLIENT + appId)
         editor.apply()
     }

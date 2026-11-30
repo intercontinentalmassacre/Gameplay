@@ -25,8 +25,12 @@ internal fun gameRuntimeOption(context: Context, appId: String): AppMenuOption? 
         var wineDesktop by remember(appId, selection) {
             mutableStateOf(BuranGameLaunch.wineDesktop(context, appId))
         }
-        val options = listOf(Runtime.WINLATOR, Runtime.BURAN)
-        val labels = listOf(stringResource(R.string.local_runtime_default), stringResource(R.string.local_runtime_buran))
+        val options = listOf(Runtime.WINLATOR, Runtime.BURAN, Runtime.BNL)
+        val labels = listOf(
+            stringResource(R.string.local_runtime_default),
+            stringResource(R.string.local_runtime_buran),
+            stringResource(R.string.local_runtime_bnl),
+        )
         SingleChoiceDialog(
             openDialog = true,
             title = stringResource(R.string.local_runtime_title),

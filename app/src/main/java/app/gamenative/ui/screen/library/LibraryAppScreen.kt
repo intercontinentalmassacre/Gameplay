@@ -1210,7 +1210,10 @@ private fun AppScreenBelowHeroContent(
         if (selectedRuntime != BuranGameLaunch.Runtime.WINLATOR) {
             RuntimeSummaryValue(
                 label = stringResource(R.string.local_runtime_title),
-                value = stringResource(R.string.local_runtime_buran),
+                value = stringResource(
+                    if (selectedRuntime == BuranGameLaunch.Runtime.BNL) R.string.local_runtime_bnl
+                    else R.string.local_runtime_buran,
+                ),
                 modifier = Modifier.padding(top = 16.dp),
             )
         } else if (runtimeConfig != null && usesWindowsRuntime(
