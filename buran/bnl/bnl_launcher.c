@@ -156,11 +156,17 @@ int main(int argc, char **argv)
         if (child == 0) {
             /* Gamescope exposes its own display; use it when the preconnected fd is gone. */
     if (!is_xkbcomp) {
-        const char *own_display = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *forced = getenv("BNL_XWAYLAND_WAYLAND");
+        const char *own_display = forced && forced[0] ? forced : getenv("GAMESCOPE_WAYLAND_DISPLAY");
         const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
         const char *old_display = getenv("WAYLAND_DISPLAY");
-        if (own_display && own_display[0])
+        const char *socket_value = getenv("WAYLAND_SOCKET");
+        if (socket_value && socket_value[0])
+            setenv("BNL_WAYLAND_FD", socket_value, 1);
+        if (own_display && own_display[0]) {
             setenv("WAYLAND_DISPLAY", own_display, 1);
+            unsetenv("WAYLAND_SOCKET");
+        }
         if (BNL_TRACE_ENABLED && session && session[0]) {
             char probe[512];
             int length = snprintf(probe, sizeof(probe), "%s/env.log", session);
@@ -237,11 +243,17 @@ int main(int argc, char **argv)
 
     /* Gamescope exposes its own display; use it when the preconnected fd is gone. */
     if (!is_xkbcomp) {
-        const char *own_display = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *forced = getenv("BNL_XWAYLAND_WAYLAND");
+        const char *own_display = forced && forced[0] ? forced : getenv("GAMESCOPE_WAYLAND_DISPLAY");
         const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
         const char *old_display = getenv("WAYLAND_DISPLAY");
-        if (own_display && own_display[0])
+        const char *socket_value = getenv("WAYLAND_SOCKET");
+        if (socket_value && socket_value[0])
+            setenv("BNL_WAYLAND_FD", socket_value, 1);
+        if (own_display && own_display[0]) {
             setenv("WAYLAND_DISPLAY", own_display, 1);
+            unsetenv("WAYLAND_SOCKET");
+        }
         if (BNL_TRACE_ENABLED && session && session[0]) {
             char probe[512];
             int length = snprintf(probe, sizeof(probe), "%s/env.log", session);

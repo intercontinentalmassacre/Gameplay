@@ -99,6 +99,7 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["BNL_XWAYLAND_BIN"] = session.resolve("Xwayland").path
                     environment()["BNL_XKBCOMP_BIN"] = root.resolve("usr/bin/xkbcomp").path
                     environment()["BNL_XWAYLAND_XKBDIR"] = root.resolve("usr/share/X11/xkb").path
+                    environment()["BNL_XWAYLAND_WAYLAND"] = "wayland-0"
                     redirectErrorStream(true)
                     redirectOutput(log)
                 }.start()

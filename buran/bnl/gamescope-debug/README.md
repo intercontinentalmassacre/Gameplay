@@ -129,3 +129,11 @@ in the launcher, so the descriptor is fine; the `WAYLAND_SOCKET` variable is los
 the launcher and the Xwayland process. Next probe: compare `environ` at launcher exec and
 inside Xwayland's constructor (or pass the variable explicitly through the loader call) to
 find who drops it.
+
+## Wayland peer workaround
+
+Pointing Xwayland at DroidDeck (`BNL_XWAYLAND_WAYLAND=wayland-0`, which also drops
+`WAYLAND_SOCKET`) removes every fatal path: no `could not connect to wayland server`, no
+`Couldn't add screen`, no keymap failures and no SIGABRT. Gamescope still waits for the
+display, so Xwayland is healthy but not answering `XOpenDisplay` yet; the next probe is
+the X11 client against this configuration, then the accept path inside Xwayland.

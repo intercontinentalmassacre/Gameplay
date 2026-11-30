@@ -48,6 +48,7 @@ extern int fcntl(int descriptor, int command, ...);
 extern int getsockopt(int descriptor, int level, int name, void *value, unsigned int *length);
 extern int getpeername(int descriptor, void *address, unsigned int *length);
 extern int unsetenv(const char *name);
+extern int setenv(const char *name, const char *value, int overwrite);
 extern void free(void *pointer);
 extern void _exit(int status) __attribute__((noreturn));
 extern long write(int descriptor, const void *buffer, unsigned long length);
@@ -611,6 +612,13 @@ void abort(void)
         real_abort();
     _exit(134);
 }
+__attribute__((constructor)) static void restore_wayland_socket(void)
+{
+    const char *socket_value = getenv("BNL_WAYLAND_FD");
+    if (socket_value && socket_value[0] && !getenv("WAYLAND_SOCKET"))
+        setenv("WAYLAND_SOCKET", socket_value, 1);
+}
+
 __attribute__((constructor)) static void check_wayland_socket(void)
 {
     {
