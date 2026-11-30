@@ -137,3 +137,11 @@ Pointing Xwayland at DroidDeck (`BNL_XWAYLAND_WAYLAND=wayland-0`, which also dro
 `Couldn't add screen`, no keymap failures and no SIGABRT. Gamescope still waits for the
 display, so Xwayland is healthy but not answering `XOpenDisplay` yet; the next probe is
 the X11 client against this configuration, then the accept path inside Xwayland.
+
+## Blocking-waitpid experiment
+
+Replacing wlroots'' blocking `waitpid(server->pid, NULL, 0)` with `WNOHANG` in
+`xserver_handle_ready` changes nothing: Gamescope still waits for the display and the
+deferred `XOpenDisplay` never returns, so the compositor loop is not the blocker there.
+Xwayland stays alive and healthy in this configuration (no fatal errors, no signalled
+exit), which narrows the remaining fault to its X11 accept path under Gamescope.
