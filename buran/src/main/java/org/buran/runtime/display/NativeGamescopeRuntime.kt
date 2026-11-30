@@ -47,7 +47,7 @@ internal object NativeGamescopeRuntime {
         val directory = Files.createTempDirectory(sharedTmp.toPath(), "bnl-gamescope-").toFile()
         var process: Process? = null
         try {
-            Os.chmod(directory.path, 0b110000000)
+            Os.chmod(directory.path, 0b111000000)
             stageXwayland(directory, root, native)
             val authority = directory.resolve("Xauthority").apply { writeBytes(ByteArray(0)) }
             Os.chmod(authority.path, 0b110000000)
