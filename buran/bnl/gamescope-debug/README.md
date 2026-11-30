@@ -145,3 +145,19 @@ Replacing wlroots'' blocking `waitpid(server->pid, NULL, 0)` with `WNOHANG` in
 deferred `XOpenDisplay` never returns, so the compositor loop is not the blocker there.
 Xwayland stays alive and healthy in this configuration (no fatal errors, no signalled
 exit), which narrows the remaining fault to its X11 accept path under Gamescope.
+
+## Working native session (no PRoot)
+
+Two fixes turned the instrumented build into a working session:
+
+- Xwayland started with access control enabled and rejected every client
+  (`Authorization required, but no authorization protocol specified`), so the
+  launcher now passes `-ac` next to `-nolock`.
+- Gamescope spawns `gamescopereaper` by name; the packaged helper is a glibc
+  binary that Android cannot exec directly. The debug build honours
+  `BNL_NO_REAPER=1` (patch in `Utils/Process.cpp`) and spawns its child directly.
+
+With those, `BnlGamescopeSessionAndroidTest` passes with the supervisor running
+Xwayland against DroidDeck: `steamcompmgr got display`, no refusals, and the X11
+probe reports `client setup ok`. The deferred display connection needed a retry
+loop because Xwayland answers only after it finishes its software glamor setup.

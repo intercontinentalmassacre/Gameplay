@@ -143,6 +143,7 @@ int main(int argc, char **argv)
     if (!is_xkbcomp) {
         const char *xkbdir = getenv("BNL_XWAYLAND_XKBDIR");
         arguments[index++] = "-nolock";
+        arguments[index++] = "-ac";
         if (xkbdir && xkbdir[0]) {
             arguments[index++] = "-xkbdir";
             arguments[index++] = (char *) xkbdir;

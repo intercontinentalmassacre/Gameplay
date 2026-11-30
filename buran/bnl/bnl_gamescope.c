@@ -676,6 +676,7 @@ void *XOpenDisplay(const char *name)
         return 0;
     for (int attempt = 0; attempt < 300; attempt++) {
         void *display = real_open_display(name);
+        trace_event("xopen", (long) (bnl_size_t) display);
         if (display)
             return display;
         if (real_usleep)

@@ -74,7 +74,7 @@ class BnlGamescopeSessionAndroidTest {
                     "--inhibit-cache", gamescope.path, "--backend", "wayland", "--expose-wayland",
                     "-f", "-W", "1280", "-H", "720", "-w", "640", "-h", "480", "--",
                     loader.path, "--library-path", "${session.path}:${root.path}/usr/lib",
-                    "--inhibit-cache", root.resolve("usr/bin/sleep").path, "8")
+                    "--inhibit-cache", root.resolve("usr/bin/sleep").path, "120")
                 val child = ProcessBuilder(command).directory(session).apply {
                     environment().clear()
                     environment()["HOME"] = session.path
@@ -93,6 +93,7 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["BNL_SHM_DIR"] = session.path
                     environment()["BNL_SESSION"] = session.path
                     environment()["BNL_TRACE"] = "1"
+                    environment()["BNL_NO_REAPER"] = "1"
                     environment()["BNL_LAUNCH_LOADER"] = loader.path
                     environment()["BNL_LAUNCH_LIBS"] = "${session.path}:${root.path}/usr/lib"
                     environment()["BNL_LAUNCH_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
@@ -110,7 +111,7 @@ class BnlGamescopeSessionAndroidTest {
                         SystemClock.sleep(100)
                         output = log.readText()
                     }
-                    SystemClock.sleep(15_000)
+                    SystemClock.sleep(30_000)
                     output = log.readText()
                     println("BNL gamescope session argv=$command\n$output")
                     // Gamescope starts the packaged Xwayland, compiles its keymap,

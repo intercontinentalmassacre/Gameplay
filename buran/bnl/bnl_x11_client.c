@@ -139,26 +139,24 @@ int main(int argc, char **argv)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &read_timeout, sizeof(read_timeout));
     unsigned char reply[8];
     ssize_t got = read(fd, reply, sizeof(reply));
-    if (got < 8 || reply[0] != 1) {
-        printf("client setup failed: bytes=%ld status=%d errno=%d\n", (long) got,
-            got > 0 ? reply[0] : -1, errno);
+    if (got < 8) {
+        printf("client setup failed: bytes=%ld errno=%d\n", (long) got, errno);
         close(fd);
         return 1;
     }
     if (reply[0] == 0) {
         unsigned reason_length = reply[1];
         char reason[256];
-        ssize_t reason_bytes = reason_length ? read(fd, reason, sizeof(reason)) : 0;
+        ssize_t reason_bytes = reason_length ? read(fd, reason, sizeof(reason) - 1) : 0;
         if (reason_bytes > 0) {
-            reason[reason_bytes < (ssize_t) sizeof(reason) ? reason_bytes : (ssize_t) sizeof(reason) - 1] = 0;
+            reason[reason_bytes] = 0;
             printf("client setup refused: %s\n", reason);
         } else {
             printf("client setup refused (no reason)\n");
         }
         close(fd);
         return 1;
-    }
-    unsigned additional = (unsigned) reply[6] | ((unsigned) reply[7] << 8);
+    }    unsigned additional = (unsigned) reply[6] | ((unsigned) reply[7] << 8);
     unsigned char *body = malloc(additional * 4u + 1u);
     long body_bytes = 0;
     if (body) {
