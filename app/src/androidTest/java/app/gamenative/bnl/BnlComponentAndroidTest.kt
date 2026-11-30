@@ -32,6 +32,25 @@ class BnlComponentAndroidTest {
     }
 
     @Test
+    fun supervisesTheSteamBootstrapPrebuilt() {
+        assumeTrue("Embedded Buran requires a modern build", BuildConfig.MODERN_ANDROID)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val native = File(context.applicationInfo.nativeLibraryDir)
+        val artifact = native.resolve("libburan_steambootstrap.so")
+        assumeTrue("Steam bootstrap prebuilt is not staged", artifact.isFile)
+        val report = run(context, native, mapOf(
+            "BNL_COMPONENT_TIMEOUT_MS" to "15000",
+            "HOME" to context.filesDir.path,
+            "Steam3Master" to context.filesDir.resolve("Steam3Master").path,
+            "SteamClientService" to context.filesDir.resolve("SteamClientService").path,
+        ), listOf(artifact.path, "100", "/nonexistent/libsteamclient.so", ""))
+        println("BNL steam bootstrap report:\n$report")
+        assertTrue(report, report.contains("abi=bionic"))
+        assertTrue(report, report.contains("exit="))
+        assertTrue(report, !report.contains("required in env"))
+    }
+
+    @Test
     fun refusesAnAbiMismatch() {
         assumeTrue("Embedded Buran requires a modern build", BuildConfig.MODERN_ANDROID)
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -205,7 +205,16 @@ pub fn component(artifact: &Path, arguments: &[std::ffi::OsString]) -> io::Resul
 
     let mut command = Command::new(artifact);
     command.args(arguments).env_clear();
-    for name in ["PATH", "LANG", "TMPDIR", "XDG_RUNTIME_DIR"] {
+    for name in [
+        "PATH",
+        "LANG",
+        "TMPDIR",
+        "XDG_RUNTIME_DIR",
+        // Steam bootstrap: non-secret host wiring it requires explicitly.
+        "HOME",
+        "Steam3Master",
+        "SteamClientService",
+    ] {
         if let Ok(value) = std::env::var(name) {
             command.env(name, value);
         }
@@ -225,18 +234,56 @@ pub fn component(artifact: &Path, arguments: &[std::ffi::OsString]) -> io::Resul
         command.current_dir(directory);
     }
 
-    let output = command.output()?;
-    let exit = match output.status.code() {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let timeout = std::env::var("BNL_COMPONENT_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(20));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let stdout = child
+        .stdout
+        .take()
+        .map(|mut pipe| {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            text
+        })
+        .unwrap_or_default();
+    let stderr = child
+        .stderr
+        .take()
+        .map(|mut pipe| {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            text
+        })
+        .unwrap_or_default();
+    let exit = match status.and_then(|value| value.code()) {
         Some(code) => code.to_string(),
-        None => "signal".to_string(),
+        None => "timeout-or-signal".to_string(),
     };
     Ok(format!(
         "path={}\nabi={}\nexit={}\nstdout={}\nstderr={}",
         artifact.display(),
         abi,
         exit,
-        String::from_utf8_lossy(&output.stdout).trim_end(),
-        String::from_utf8_lossy(&output.stderr).trim_end(),
+        stdout.trim_end(),
+        stderr.trim_end(),
     ))
 }
 

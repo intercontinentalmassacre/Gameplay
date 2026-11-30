@@ -491,3 +491,28 @@ not assembled yet. A 12-second soak keeps the session alive with a single Xwayla
 start and no restarts. `BNL_TRACE=1` keeps
 the socket trace in `BNL_SHM_DIR/trace.log`. The PRoot graphics path remains the
 production one.
+
+## Steam login without PRoot
+
+The three reverse-engineered ports (`steambootstrap`, `redirect`, `kgslshim`) are built
+for bionic and staged next to the supervisor as `libburan_steambootstrap.so`,
+`libburan_redirect_bionic.so` and `libburan_kgslshim.so`. The supervisor runs the login
+component exactly like any other artifact:
+
+```sh
+HOME=<session or app files> \
+Steam3Master=<path> \
+SteamClientService=<path> \
+BNL_PASS_SB_ACCOUNT=<account> \
+BNL_PASS_SB_REFRESH_TOKEN=<refresh token> \
+BNL_PASS_SB_STEAMID64=<steamid64> \
+BNL_PASS_SB_ISOLATED_SESSION=1 \
+BNL_PASS_SB_OVERLAY_SOCKET=<overlay socket name> \
+libburan.so bnl-component <libdir>/libburan_steambootstrap.so <appid> <libdir>/libsteamclient.so <ready file>
+```
+
+`HOME`, `Steam3Master` and `SteamClientService` are copied from the supervisor
+environment automatically; everything prefixed `BNL_PASS_` is forwarded without the
+prefix, so credentials stay opt-in. Verified on Thor: the prebuilt reports `abi=bionic`
+and reaches its `SteamHost: start` path, failing only because the probe passes a
+nonexistent `libsteamclient.so` path.
