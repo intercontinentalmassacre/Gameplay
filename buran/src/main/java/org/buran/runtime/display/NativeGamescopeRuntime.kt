@@ -64,7 +64,7 @@ internal object NativeGamescopeRuntime {
                 "--backend", "wayland", "--expose-wayland",
                 "-f", "-W", "1280", "-H", "720",
                 "-w", guestSize.width.toString(), "-h", guestSize.height.toString(), "--",
-                loader.path, "--library-path", libraries, "--inhibit-cache",
+                // The placeholder child must be exec'd directly: it is a bionic binary.
                 "/system/bin/sh", "-c", "while :; do sleep 3600; done",
             )
             process = ProcessBuilder(command).directory(directory).apply {
