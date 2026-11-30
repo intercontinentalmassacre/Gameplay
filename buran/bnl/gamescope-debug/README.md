@@ -95,3 +95,20 @@ records each child's exit status in `xwayland-exit.log`:
   `getsockopt(SO_ACCEPTCONN)` for both `-listenfd` descriptors, and log what arrives on
   the displayfd pipe. That separates "descriptors are not listening" from "Xwayland
   never calls accept".
+
+## Latest probe results
+
+- `BNL-WLR: listenfd 33/34 accept=1/1 flags=0/0`: both descriptors are real
+  listening sockets at exec time.
+- `BNL-WLR: displayfd mask=1 n=2`: Xwayland writes its display number, so wlroots'
+  readiness path completes and Gamescope's callback runs.
+- Right after that Xwayland dies with **SIGABRT** (the launcher records
+  `exit status=-1 signal=6`); its stderr holds only keymap warnings and the glamor
+  software fallback. The launcher now redirects that stderr to
+  `xwayland-stderr.log` for every traced run.
+
+So the hand-off itself is correct: the remaining fault is an abort inside the
+packaged Xwayland after readiness. The next probe needs a backtrace: either enable
+`debuggerd` tombstone collection for the app process, or reproduce the abort by
+starting the same Xwayland standalone through the supervisor with a client
+connection.

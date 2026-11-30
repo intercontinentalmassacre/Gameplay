@@ -126,7 +126,18 @@ int main(int argc, char **argv)
     if (!is_xkbcomp && getenv("BNL_LAUNCH_WAIT")) {
         pid_t child = fork();
         if (child == 0) {
-            execv(loader, arguments);
+            if (!is_xkbcomp && BNL_TRACE_ENABLED && session && session[0]) {
+        char stderr_path[512];
+        if (snprintf(stderr_path, sizeof(stderr_path), "%s/xwayland-stderr.log", session) > 0) {
+            int log = open(stderr_path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+            if (log >= 0) {
+                dup2(log, 2);
+                close(log);
+            }
+        }
+    }
+
+    execv(loader, arguments);
             _exit(127);
         }
         if (child > 0) {
@@ -147,6 +158,17 @@ int main(int argc, char **argv)
                 }
             }
             return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        }
+    }
+
+    if (!is_xkbcomp && BNL_TRACE_ENABLED && session && session[0]) {
+        char stderr_path[512];
+        if (snprintf(stderr_path, sizeof(stderr_path), "%s/xwayland-stderr.log", session) > 0) {
+            int log = open(stderr_path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+            if (log >= 0) {
+                dup2(log, 2);
+                close(log);
+            }
         }
     }
 

@@ -156,6 +156,7 @@ class BnlGamescopeSessionAndroidTest {
             session.resolve("trace.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLTRACE $it") }
             session.resolve("launcher.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLLAUNCHER $it") }
             session.resolve("xwayland-exit.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLEXIT $it") }
+            session.resolve("xwayland-stderr.log").takeIf { it.isFile }?.readLines()?.takeLast(20)?.forEach { println("BNLERR $it") }
             session.deleteRecursively()
         }
     }
