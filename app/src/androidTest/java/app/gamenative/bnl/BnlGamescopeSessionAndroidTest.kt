@@ -93,6 +93,7 @@ class BnlGamescopeSessionAndroidTest {
                     environment()["BNL_SHM_DIR"] = session.path
                     environment()["BNL_SESSION"] = session.path
                     environment()["BNL_TRACE"] = "1"
+                    environment()["BNL_LAUNCH_WAIT"] = "1"
                     environment()["BNL_LAUNCH_LOADER"] = loader.path
                     environment()["BNL_LAUNCH_LIBS"] = "${session.path}:${root.path}/usr/lib"
                     environment()["BNL_LAUNCH_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
@@ -109,7 +110,7 @@ class BnlGamescopeSessionAndroidTest {
                         SystemClock.sleep(100)
                         output = log.readText()
                     }
-                    SystemClock.sleep(12_000)
+                    SystemClock.sleep(15_000)
                     output = log.readText()
                     println("BNL gamescope session argv=$command\n$output")
                     // Gamescope starts the packaged Xwayland, compiles its keymap,
@@ -154,6 +155,7 @@ class BnlGamescopeSessionAndroidTest {
         } finally {
             session.resolve("trace.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLTRACE $it") }
             session.resolve("launcher.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLLAUNCHER $it") }
+            session.resolve("xwayland-exit.log").takeIf { it.isFile }?.readLines()?.forEach { println("BNLEXIT $it") }
             session.deleteRecursively()
         }
     }

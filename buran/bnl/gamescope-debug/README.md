@@ -79,3 +79,19 @@ the displayfd pipe reports `HANGUP` without a readable line, so Xwayland exits
 before writing the display number. The next probe is to log the child's exit
 status and the `-listenfd` descriptor kinds from the launcher, then extend the
 same patch to `server_start` and the displayfd read.
+
+## Findings from the running debug build
+
+`BnlGamescopeSessionAndroidTest` picks up `libgamescope-bnl.so` and the launcher
+records each child's exit status in `xwayland-exit.log`:
+
+- wlroots' `-terminate` argument made Xwayland exit cleanly right after it wrote the
+  display number, so wlroots restarted it in a loop (144 ready callbacks in one run).
+  The launcher now drops `-terminate`; the loop disappears and Xwayland starts once.
+- With `steamcompmgr` patched to wait for the display instead of `exit(1)`, and the
+  ready callback opening the display from a worker thread, `XOpenDisplay` still returns
+  null immediately: nothing is listening on the X11 sockets yet.
+- The next probe is inside `exec_xwayland`: log the argv, `fcntl(F_GETFD)` and
+  `getsockopt(SO_ACCEPTCONN)` for both `-listenfd` descriptors, and log what arrives on
+  the displayfd pipe. That separates "descriptors are not listening" from "Xwayland
+  never calls accept".

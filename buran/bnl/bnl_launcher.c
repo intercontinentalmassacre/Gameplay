@@ -89,7 +89,7 @@ int main(int argc, char **argv)
      * file; the shim's execl override keeps the bionic shell out of the way.
      */
     const char *preload = getenv("BNL_LAUNCH_PRELOAD");
-    if (!is_xkbcomp && BNL_TRACE_ENABLED && preload && preload[0]) {
+    if (!is_xkbcomp && BNL_TRACE_ENABLED && getenv("BNL_XWAYLAND_PRELOAD") && preload && preload[0]) {
         setenv("LD_PRELOAD", preload, 1);
         /* Only Xwayland is traced without path rewriting; Gamescope needs it. */
         setenv("BNL_TRACE_ONLY", "1", 1);
@@ -106,8 +106,12 @@ int main(int argc, char **argv)
     arguments[index++] = (char *) libraries;
     arguments[index++] = "--inhibit-cache";
     arguments[index++] = (char *) program;
-    for (int next = 1; next < argc; next++)
+    for (int next = 1; next < argc; next++) {
+        /* Xwayland exits cleanly right after readiness with -terminate here. */
+        if (strcmp(argv[next], "-terminate") == 0)
+            continue;
         arguments[index++] = argv[next];
+    }
     if (!is_xkbcomp) {
         const char *xkbdir = getenv("BNL_XWAYLAND_XKBDIR");
         arguments[index++] = "-nolock";
