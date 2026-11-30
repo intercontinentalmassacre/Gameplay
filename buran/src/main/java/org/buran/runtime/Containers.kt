@@ -76,6 +76,12 @@ internal object Containers {
         error("Контейнер недоступен: $id")
     }
 
+    /** Engine whose container the game is assigned to, if any. */
+    fun assignedEngine(context: Context, gameId: String, external: Boolean): WindowsEngine? {
+        val root = gameRoot(context, gameId, external)
+        return WindowsEngine.entries.firstOrNull { assignment(root, it).isFile }
+    }
+
     fun selected(context: Context, gameId: String, engine: WindowsEngine, external: Boolean = false): WineContainer {
         val path = gameRoot(context, gameId, external)
         val saved = assignment(path, engine).takeIf(File::isFile)?.readText()

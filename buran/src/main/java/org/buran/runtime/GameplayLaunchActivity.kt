@@ -191,7 +191,9 @@ class GameplayLaunchActivity : Activity() {
         val cpuBundle = intent.getBundleExtra(BuranCpuSelection.EXTRA).takeIf { isBuranEmbedded }
         val cpu = BuranCpuSelection.resolve(this, cpuBundle)
         val nativeLoader = intent.getBooleanExtra("bnlLaunch", false)
+        val assigned = runCatching { Containers.assignedEngine(this, request.game.id, external = true) }.getOrNull()
         val engine = when {
+            assigned != null -> assigned
             // The BNL runtime has no PRoot, so prefer the bionic Wine engine when it can take the game.
             nativeLoader && request.game.bits == 64 && bionicSteam == null &&
                 cpu.fexSystem32 != null && WindowsProbe.runtimeAvailable(this) -> WindowsEngine.FEX
