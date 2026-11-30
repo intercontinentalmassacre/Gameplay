@@ -86,6 +86,8 @@ internal object NativeGamescopeRuntime {
                 environment()["BNL_SHM_DIR"] = requireNotNull(sharedTmp.parentFile).path
                 environment()["BNL_SESSION"] = directory.path
                 environment()["BNL_NO_REAPER"] = "1"
+                environment()["BNL_TRACE"] = "1"
+                environment()["BNL_XWAYLAND_PRELOAD"] = shim.path
                 environment()["BNL_LAUNCH_LOADER"] = loader.path
                 environment()["BNL_LAUNCH_LIBS"] = libraries
                 environment()["BNL_LAUNCH_PRELOAD"] = shim.path
