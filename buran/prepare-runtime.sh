@@ -40,6 +40,8 @@ done
 bash bnl/stage.sh "$output" "$ndk"
 python3 box/stage.py "$output"
 bash box/wine-stage.sh "$output"
+bash box/fex-stage.sh "$output" "$ndk"
+python3 box/display/stage.py "$output" readelf
 bash dxvk/stage.sh "$output"
 bash gamescope/host-stage.sh "$output"
 bash gamescope/runtime-stage.sh native "$output/jniLibs"

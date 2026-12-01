@@ -1,0 +1,12 @@
+Buran includes Wine from Maxjivi05's Proton 11 ARM64EC Bionic build, version 110008.
+Wine is copyright the Wine project authors and distributed under LGPL-2.1-or-later.
+Nightlies release https://github.com/The412Banner/Nightlies/releases/tag/Proton-11
+Release asset ID 402890960
+The builder's public Wine fork https://github.com/maxjivi05/proton-wine
+The release does not identify the exact source revision for this binary.
+
+Buran includes the ARM64EC and WoW64 DLLs from FEXCore 2611+108 Nightly.
+FEX is copyright Ryan Houdek and other contributors and uses the MIT license.
+Nightlies release https://github.com/The412Banner/Nightlies/releases/tag/nightly-20261127-012358
+Release asset ID 798436687
+Source https://github.com/FEX-Emu/FEX/tree/2498816b307ee341e3af9056e19fcdb54e1c3f3a

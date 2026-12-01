@@ -1,0 +1,24 @@
+Buran uses X.Org Xvfb and xkbcomp, with xkeyboard-config and the shared
+libraries listed in display-packages.txt. The upstream distribution is
+Termux (https://github.com/termux/termux-packages). The packages and their
+SHA-256 hashes are recorded in display-packages.txt. Buran relocates the
+Termux installation prefix and rewrites ELF library filenames for APK
+packaging. It does not modify the X11 wire protocol.
+
+X.Org server is distributed under MIT/X11 and other permissive licenses
+listed in the upstream COPYING file:
+https://gitlab.freedesktop.org/xorg/xserver/-/blob/xorg-server-21.1.26/COPYING
+
+Shared-library copyright notices provided by Termux are included with
+this file. Build recipes and patches are available in
+https://github.com/termux/termux-packages/tree/master/x11-packages
+
+The Termux FreeType package declares GPL-2.0 and ships the GPL terms.
+FreeType upstream also publishes the FreeType Project License, included
+for reference. Source and Termux build instructions:
+https://github.com/freetype/freetype/tree/VER-2-15-0
+https://github.com/termux/termux-packages/tree/master/packages/freetype
+
+DejaVu Sans is supplied by the separately identified Debian fonts-dejavu-core
+package. Its copyright file contains the Bitstream Vera and DejaVu notices.
+https://packages.debian.org/stable/fonts-dejavu-core
