@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: buran
+        working-directory: buran/native
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
@@ -58,7 +58,7 @@ jobs:
       - name: BNL clippy
         run: cargo clippy --locked --all-targets
       - name: BNL formatting
-        run: rustfmt --check --edition 2024 native/src/bnl.rs native/tests/bnl_stage1.rs
+        run: rustfmt --check --edition 2024 src/bnl.rs tests/bnl_stage1.rs
 
   build:
     runs-on: ubuntu-latest

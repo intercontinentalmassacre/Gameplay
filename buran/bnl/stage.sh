@@ -7,6 +7,9 @@ output=${1:?Usage: stage.sh OUTPUT NDK}
 ndk=${2:?Usage: stage.sh OUTPUT NDK}
 script=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$script/../native/bnl" && pwd)
+# The bionic launcher and the host shim live next to this script, while the
+# bionic/glibc probes live in native/bnl.
+shim=$(cd "$script" && pwd)
 cache=${BURAN_BNL_CACHE:-${BURAN_GAMESCOPE_CACHE:-"${XDG_CACHE_HOME:-$HOME/.cache}/buran-gamescope-runtime"}}
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/.stage.XXXXXXXX")
@@ -60,7 +63,7 @@ tar --zstd -xf "$cache/$linuxfs" -C "$sysroot" \
 # Static bionic launcher: a shell script cannot start while a glibc object is in
 # LD_PRELOAD, so Xwayland and xkbcomp go through this launcher instead.
 "$clang" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -Werror \
-    -Wl,-z,max-page-size=16384 -o "$native/libbnl_launcher.so" "$src/bnl_launcher.c"
+    -Wl,-z,max-page-size=16384 -o "$native/libbnl_launcher.so" "$shim/bnl_launcher.c"
 glibc_flags=(
     --target=aarch64-linux-gnu --sysroot="$sysroot" -fuse-ld=lld -O2
     -Wall -Wextra -Werror -nostdlib
@@ -84,7 +87,7 @@ glibc_flags=(
 # all of which PRoot used to fabricate. Like the probes it links against no libc.
 "$clang" --target=aarch64-linux-gnu -O2 -Wall -Wextra -Werror -fPIC -shared -nostdlib \
     -Wl,-soname,libbnl_gamescope.so -Wl,-z,max-page-size=16384 \
-    "$src/bnl_gamescope.c" -o "$native/libbnl_gamescope.so"
+    "$shim/bnl_gamescope.c" -o "$native/libbnl_gamescope.so"
 cp "$sysroot/usr/lib/ld-linux-aarch64.so.1" "$native/libbnl_ld.so"
 cp "$sysroot/usr/lib/libc.so.6" "$native/libbnl_libc.so"
 

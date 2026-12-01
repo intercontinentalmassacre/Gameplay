@@ -89,7 +89,7 @@ def buildDri3Bridge = tasks.register('buildDri3Bridge', Exec) {
         environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', dri3Clang.get().absolutePath
         environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS',
             '-C link-arg=--target=aarch64-linux-android29 -C link-arg=-Wl,-z,max-page-size=16384'
-        commandLine 'cargo', 'build', '--locked', '--offline', '--release', '--target', 'aarch64-linux-android',
+        commandLine 'cargo', 'build', '--locked', '--release', '--target', 'aarch64-linux-android',
             '--target-dir', dri3Target.get().asFile.absolutePath,
             '--manifest-path', new File(dri3Sources, 'Cargo.toml').absolutePath
     }
