@@ -1,5 +1,6 @@
 package app.gamenative.service.epic
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import com.winlator.container.Container
 import com.winlator.core.WineRegistryEditor
@@ -140,7 +141,7 @@ class EpicOverlayManager @Inject constructor(
             try {
                 val dir = overlayDir(container)
                 if (dir.exists()) {
-                    dir.deleteRecursively()
+                    dir.deleteTreeNoFollow()
                     Timber.tag("EOSOverlay").i("Removed overlay directory: ${dir.absolutePath}")
                 }
                 removeRegistryPath(container)

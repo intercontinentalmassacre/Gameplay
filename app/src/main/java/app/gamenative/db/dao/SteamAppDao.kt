@@ -161,6 +161,15 @@ interface SteamAppDao {
     @Query("SELECT * FROM steam_app WHERE id = :appId")
     suspend fun findApp(appId: Int): SteamApp?
 
+    @Query("SELECT * FROM steam_app WHERE id = :appId")
+    fun observeApp(appId: Int): Flow<SteamApp?>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM downloading_app_info WHERE appId = :appId)")
+    fun observeDownloadPresent(appId: Int): Flow<Boolean>
+
+    @Query("SELECT * FROM steam_app WHERE must_own_app_to_purchase = :appId")
+    suspend fun findAppsRequiringApp(appId: Int): List<SteamApp>
+
     /** Returns all Steam apps sorted by name. */
     @Query("SELECT * FROM steam_app ORDER BY name ASC")
     suspend fun getAllAsList(): List<SteamApp>

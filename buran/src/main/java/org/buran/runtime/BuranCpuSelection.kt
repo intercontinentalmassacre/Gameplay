@@ -10,16 +10,25 @@ internal data class BuranCpuSelection(val fexSystem32: File? = null, val box64: 
         const val EXTRA = "buranCpuPackages"
 
         fun resolve(context: Context, bundle: Bundle?): BuranCpuSelection {
-            val contents = context.filesDir.resolve("contents").canonicalFile.toPath()
             fun locate(key: String): File? = bundle?.getString(key)?.let { path ->
-                File(path).canonicalFile.takeIf {
-                    it.toPath().startsWith(contents) && it.toPath().none { part -> ':' in part.toString() }
-                }
+                packagePath(context.filesDir, File(path), key == "fexSystem32")
             }
             return BuranCpuSelection(
                 locate("fexSystem32")?.takeIf(WcpFiles::validFexDirectory),
                 locate("box64")?.takeIf(::isGlibcBox64),
             )
+        }
+
+        internal fun packagePath(files: File, source: File, fex: Boolean): File? {
+            val root = files.canonicalFile.toPath()
+            val path = source.canonicalFile.toPath()
+            if (!path.startsWith(root) || path.any { ':' in it.toString() }) return null
+            val relative = root.relativize(path)
+            if (relative.startsWith("contents")) return path.toFile()
+            if (!fex) return null
+            val bundled = relative.parent?.toString()?.replace(File.separatorChar, '/') == "buran/fexcore-selected"
+            val prefix = relative.startsWith("imagefs_shared/home") && relative.endsWith("drive_c/windows/system32")
+            return path.toFile().takeIf { bundled || prefix }
         }
 
         internal fun isGlibcBox64(file: File): Boolean = runCatching {

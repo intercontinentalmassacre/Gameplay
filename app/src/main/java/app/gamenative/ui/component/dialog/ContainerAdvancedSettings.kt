@@ -24,6 +24,7 @@ import app.gamenative.ui.theme.settingsTileColorsAlt
 internal fun ContainerAdvancedSettings(
     disclose: Boolean = true,
     @StringRes titleRes: Int = R.string.container_config_tab_advanced,
+    summary: String? = null,
     content: @Composable () -> Unit,
 ) {
     if (!disclose) {
@@ -34,6 +35,7 @@ internal fun ContainerAdvancedSettings(
     var expanded by rememberSaveable { mutableStateOf(false) }
     SettingsMenuLink(
         title = { Text(stringResource(titleRes)) },
+        subtitle = if (expanded || summary == null) null else ({ Text(summary) }),
         action = {
             Icon(
                 imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,

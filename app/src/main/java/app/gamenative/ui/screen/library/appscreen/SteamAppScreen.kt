@@ -1,5 +1,9 @@
 package app.gamenative.ui.screen.library.appscreen
 
+import app.gamenative.ui.model.SteamCardViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.runtime.key
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -250,30 +254,19 @@ class SteamAppScreen : BaseAppScreen() {
     override fun getGameDisplayInfo(
         context: Context,
         libraryItem: LibraryItem,
-    ): GameDisplayInfo {
+    ): GameDisplayInfo = key(libraryItem.appId) {
+        steamDisplayInfo(context, libraryItem)
+    }
+
+    @Composable
+    private fun steamDisplayInfo(context: Context, libraryItem: LibraryItem): GameDisplayInfo {
         val gameId = libraryItem.gameId
-        val appInfo = remember(libraryItem.appId) {
-            SteamService.getAppInfoOf(gameId)
-        } ?: return GameDisplayInfo(
-            name = libraryItem.name,
-            developer = "",
-            releaseDate = 0L,
-            heroImageUrl = null,
-            iconUrl = null,
-            gameId = gameId,
-            appId = libraryItem.appId,
-        )
-
-        var isInstalled by remember(libraryItem.appId) {
-            mutableStateOf(SteamService.isAppInstalled(gameId))
-        }
-
+        val model: SteamCardViewModel = hiltViewModel()
         var refreshTrigger by remember(libraryItem.appId) { mutableIntStateOf(0) }
 
         DisposableEffect(gameId) {
             val listener: (AndroidEvent.LibraryInstallStatusChanged) -> Unit = { event ->
                 if (event.appId == gameId) {
-                    isInstalled = SteamService.isAppInstalled(gameId)
                     refreshTrigger++
                 }
             }
@@ -286,59 +279,20 @@ class SteamAppScreen : BaseAppScreen() {
         // Observe custom media changes to refresh images reactively
         val mediaVersion by app.gamenative.utils.CustomMediaUtils.mediaVersionFlow.collectAsState(initial = 0)
 
-        // Image URLs with priority: custom media -> SteamGridDB -> Steam CDN
-        val heroImageUrl = remember(mediaVersion, appInfo.id) {
-            GameImageUtils.getGameImage(
-                libraryItem = libraryItem,
-                imageType = "grid_hero",
-                steamUrl = appInfo.getHeroUrl(),
+        val cards = remember(model, gameId, refreshTrigger, mediaVersion) { model.card(libraryItem) }
+        val card = cards.collectAsStateWithLifecycle(initialValue = null).value
+            ?: return GameDisplayInfo(
+                name = libraryItem.name,
+                developer = "",
+                releaseDate = 0L,
+                heroImageUrl = null,
+                iconUrl = null,
+                gameId = gameId,
+                appId = libraryItem.appId,
             )
-        }
 
-        val iconUrl = remember(mediaVersion, appInfo.id) {
-            GameImageUtils.getGameImage(
-                libraryItem = libraryItem,
-                imageType = "icon",
-                steamUrl = if (appInfo.clientIconHash.isNotEmpty()) {
-                    appInfo.clientIconUrl
-                } else {
-                    appInfo.iconUrl
-                },
-            )
-        }
-
-        val logoUrl = remember(mediaVersion, appInfo.id) {
-            GameImageUtils.getGameImage(
-                libraryItem = libraryItem,
-                imageType = "logo",
-                steamUrl = appInfo.getLogoUrl(),
-            )
-        }
-
-        val capsuleUrl = remember(mediaVersion, appInfo.id) {
-            GameImageUtils.getGameImage(
-                libraryItem = libraryItem,
-                imageType = "grid_capsule",
-                steamUrl = appInfo.getCapsuleUrl(),
-            )
-        }
-
-        val headerUrl = remember(mediaVersion, appInfo.id) {
-            GameImageUtils.getGameImage(
-                libraryItem = libraryItem,
-                imageType = "header",
-                steamUrl = appInfo.getHeaderImageUrl(),
-            )
-        }
-
-        // Get install location
-        val installLocation = remember(isInstalled, gameId) {
-            if (isInstalled) {
-                getAppDirPath(gameId)
-            } else {
-                null
-            }
-        }
+        val appInfo = card.app
+        val isInstalled = card.location != null
 
         // Get size on disk (async, will update via state)
         var sizeOnDisk by remember { mutableStateOf<String?>(null) }
@@ -366,20 +320,8 @@ class SteamAppScreen : BaseAppScreen() {
             }
         }
 
-        // Get last played text
-        val lastPlayedText = remember(isInstalled, gameId) {
-            if (isInstalled) {
-                val path = getAppDirPath(gameId)
-                val file = File(path)
-                if (file.exists()) {
-                    SteamUtils.fromSteamTime((file.lastModified() / 1000).toInt())
-                } else {
-                    context.getString(R.string.steam_never)
-                }
-            } else {
-                context.getString(R.string.steam_never)
-            }
-        }
+        val lastPlayedText = card.modified?.let { SteamUtils.fromSteamTime((it / 1000).toInt()) }
+            ?: context.getString(R.string.steam_never)
 
         // Get playtime text
         var playtimeText by remember { mutableStateOf("0 hrs") }
@@ -405,20 +347,20 @@ class SteamAppScreen : BaseAppScreen() {
             name = appInfo.name,
             developer = appInfo.developer,
             releaseDate = appInfo.releaseDate,
-            heroImageUrl = heroImageUrl,
-            iconUrl = iconUrl,
+            heroImageUrl = card.hero,
+            iconUrl = card.icon,
             gameId = gameId,
             appId = libraryItem.appId,
-            installLocation = installLocation,
+            installLocation = card.location,
             sizeOnDisk = sizeOnDisk,
             sizeFromStore = sizeFromStore,
             lastPlayedText = lastPlayedText,
             playtimeText = playtimeText,
             compatibilityMessage = compatibilityMessage,
             compatibilityColor = compatibilityColor,
-            logoUrl = logoUrl,
-            capsuleUrl = capsuleUrl,
-            headerUrl = headerUrl,
+            logoUrl = card.logo,
+            capsuleUrl = card.capsule,
+            headerUrl = card.header,
         )
     }
 
@@ -487,9 +429,7 @@ class SteamAppScreen : BaseAppScreen() {
                 } else {
                     progressDisposer?.invoke()
                     progressDisposer = null
-                    if (SteamService.isAppInstalled(appId)) {
-                        onHasPartialDownloadChanged?.invoke(false)
-                    }
+                    // The state refresh below resolves partial installs off the main thread.
                 }
                 onStateChanged()
             }
@@ -714,8 +654,10 @@ class SteamAppScreen : BaseAppScreen() {
     ): List<AppMenuOption> {
         val gameId = libraryItem.gameId
         val appId = libraryItem.appId
-        val appInfo = SteamService.getAppInfoOf(gameId) ?: return emptyList()
-        val isDownloadInProgress = SteamService.getDownloadingAppInfoOf(gameId) != null
+        val model: SteamCardViewModel = hiltViewModel()
+        val isDownloadInProgress by key(gameId) {
+            remember(gameId) { model.downloading(gameId) }.collectAsStateWithLifecycle(true)
+        }
         val scope = rememberCoroutineScope()
 
         val options = mutableListOf<AppMenuOption>(
@@ -935,10 +877,6 @@ class SteamAppScreen : BaseAppScreen() {
     ) {
         val context = LocalContext.current
         val gameId = libraryItem.gameId
-        val appInfo = remember(libraryItem.appId) {
-            SteamService.getAppInfoOf(gameId)
-        }
-
         // Track uninstall dialog state
         var showUninstallDialog by remember { mutableStateOf(shouldShowUninstallDialog(libraryItem.appId)) }
 
@@ -1275,18 +1213,27 @@ class SteamAppScreen : BaseAppScreen() {
 
         // Uninstall confirmation dialog
         if (showUninstallDialog) {
+            val model: SteamCardViewModel = hiltViewModel()
+            val appInfo by key(gameId) { remember(gameId) { model.observeApp(gameId) }.collectAsStateWithLifecycle(null) }
+            val dependentNames by androidx.compose.runtime.produceState(emptyList<String>(), gameId) {
+                value = withContext(Dispatchers.IO) {
+                    val dao = SteamService.instance?.appDao ?: return@withContext emptyList<String>()
+                    val base = dao.findApp(gameId) ?: return@withContext emptyList<String>()
+                    dao.findAppsRequiringApp(gameId)
+                        .filter { app.gamenative.launch.BaseAppResolver.runsOn(it, base) && SteamService.isAppInstalled(it.id) }
+                        .map { it.name.ifBlank { it.id.toString() } }
+                }
+            }
             AlertDialog(
                 onDismissRequest = {
                     hideUninstallDialog(libraryItem.appId)
                 },
                 title = { Text(stringResource(R.string.steam_uninstall_game_title)) },
                 text = {
-                    Text(
-                        text = stringResource(
-                            R.string.steam_uninstall_confirmation_message,
-                            appInfo?.name ?: libraryItem.name,
-                        ),
-                    )
+                    val name = appInfo?.name ?: libraryItem.name
+                    val confirmation = stringResource(R.string.steam_uninstall_confirmation_message, name)
+                    Text(if (dependentNames.isEmpty()) confirmation else confirmation + "\n\n" +
+                        stringResource(R.string.base_game_uninstall_dependents, name, dependentNames.joinToString(", ")))
                 },
                 confirmButton = {
                     TextButton(
@@ -1513,7 +1460,9 @@ class SteamAppScreen : BaseAppScreen() {
         }
 
         if (showBranchDialogState) {
-            val publicBranches = remember(gameId) {
+            val model: SteamCardViewModel = hiltViewModel()
+            val appInfo by key(gameId) { remember(gameId) { model.observeApp(gameId) }.collectAsStateWithLifecycle(null) }
+            val publicBranches = remember(gameId, appInfo) {
                 appInfo?.branches
                     ?.filter { (_, info) -> !info.pwdRequired }
                     ?.keys
@@ -1527,8 +1476,8 @@ class SteamAppScreen : BaseAppScreen() {
             val availableBranches = remember(publicBranches, steamUnlockedBranchNames) {
                 (publicBranches + steamUnlockedBranchNames).distinct().sorted()
             }
-            val currentBranch = remember(gameId) {
-                SteamService.getInstalledApp(gameId)?.branch ?: "public"
+            val currentBranch by androidx.compose.runtime.produceState("public", gameId) {
+                value = withContext(Dispatchers.IO) { SteamService.getInstalledApp(gameId)?.branch ?: "public" }
             }
             SteamChangeBranchDialog(
                 availableBranches = availableBranches,

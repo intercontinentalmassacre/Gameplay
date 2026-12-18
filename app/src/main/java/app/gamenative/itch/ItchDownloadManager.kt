@@ -1,5 +1,6 @@
 package app.gamenative.itch
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import app.gamenative.PluviaApp
 import app.gamenative.data.DownloadInfo
@@ -243,7 +244,7 @@ class ItchDownloadManager @Inject constructor(
                         if (archive.isFile) archive.delete()
                     }
                     coordinator.existingLayout(gameId)?.stagingRoot?.listFiles()
-                        ?.forEach { it.deleteRecursively() }
+                        ?.forEach { it.deleteTreeNoFollow() }
                 }
                 PluviaApp.events.emitJava(
                     AndroidEvent.DownloadStatusChanged(gameId.toInt(), false),

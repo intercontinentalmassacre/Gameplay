@@ -1,5 +1,6 @@
 package app.gamenative.service.gog
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import app.gamenative.data.DownloadInfo
 import app.gamenative.service.gog.api.DepotDirectory
@@ -462,7 +463,7 @@ class GOGDownloadManager @Inject constructor(
             }
 
             // Step 11: Cleanup
-            chunkCacheDir.deleteRecursively()
+            chunkCacheDir.deleteTreeNoFollow()
 
             saveManifestToGameDir(installPath, gameManifest, selectedBuild.buildId, selectedBuild.versionName, effectiveLang)
 
@@ -1238,7 +1239,7 @@ class GOGDownloadManager @Inject constructor(
                     continue
                 }
 
-                depotCacheDir.deleteRecursively()
+                depotCacheDir.deleteTreeNoFollow()
 
                 Timber.tag("GOG").i("Successfully downloaded dependency: ${depot.readableName} to ${depotInstallDir.absolutePath}")
             }

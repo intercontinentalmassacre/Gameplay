@@ -82,6 +82,7 @@ fun GameManagerDialog(
     val scrollState = rememberScrollState()
 
     val downloadableDepots = remember { mutableStateMapOf<Int, DepotInfo>() }
+    val includedDlc = remember { mutableStateListOf<String>() }
     val allDownloadableApps = remember { mutableStateListOf<Pair<Int, DepotInfo>>() }
     val selectedAppIds = remember { mutableStateMapOf<Int, Boolean>() }
     val enabledAppIds = remember { mutableStateMapOf<Int, Boolean>() }
@@ -150,6 +151,16 @@ fun GameManagerDialog(
             }
 
         allDownloadableApps.sortBy { it.first }
+        includedDlc.clear()
+        val listed = allDownloadableApps.map { it.first }.toSet()
+        includedDlc.addAll(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val withContent = SteamService.getAppDlc(gameId).values
+                .filter { it.manifests.isNotEmpty() || it.encryptedManifests.isNotEmpty() }
+                .map { it.dlcAppId }.toSet()
+            SteamService.getHiddenDlcAppsOf(gameId).orEmpty()
+                .filter { it.id != gameId && it.id !in withContent && it.id !in listed }
+                .distinctBy { it.id }.sortedBy { it.name }.map { it.name.ifBlank { "DLC ${it.id}" } }
+        })
 
         // Add Base Game
         val baseDepot = downloadableDepots.values.firstOrNull { it.dlcAppId == INVALID_APP_ID } ?: return@LaunchedEffect
@@ -388,6 +399,12 @@ fun GameManagerDialog(
                                 onToggle = { selectedAppIds[dlcAppId] = !checked },
                             )
                         }
+                        includedDlc.forEach { title ->
+                            InstallContentRow(
+                                title = title, subtitle = stringResource(R.string.steam_dlc_included_with_game),
+                                checked = true, enabled = false, onToggle = {},
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -519,6 +536,12 @@ fun GameManagerDialog(
                                 checked = checked,
                                 enabled = enabledAppIds[dlcAppId] == true,
                                 onToggle = { selectedAppIds[dlcAppId] = !checked },
+                            )
+                        }
+                        includedDlc.forEach { title ->
+                            InstallContentRow(
+                                title = title, subtitle = stringResource(R.string.steam_dlc_included_with_game),
+                                checked = true, enabled = false, onToggle = {},
                             )
                         }
                     }

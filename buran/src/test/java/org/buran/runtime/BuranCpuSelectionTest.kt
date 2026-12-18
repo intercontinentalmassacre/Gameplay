@@ -13,6 +13,19 @@ class BuranCpuSelectionTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test
+    fun selectedFexAcceptsSharedAndBundledPackagesOnly() {
+        fun allowed(path: String, fex: Boolean = true) =
+            BuranCpuSelection.packagePath(temp.root, temp.root.resolve(path), fex) != null
+        assertTrue(allowed("contents/FEXCore/2605"))
+        assertTrue(allowed("buran/fexcore-selected/2605-1234"))
+        assertTrue(allowed("imagefs_shared/home/xuser-1/.wine/drive_c/windows/system32"))
+        assertFalse(allowed("buran/fexcore-selected/2605-1234", false))
+        assertFalse(allowed("buran/fexcore-selected/../unrelated"))
+        assertFalse(allowed("imagefs_shared/home/xuser-1/Downloads"))
+        assertFalse(allowed("../contents/other"))
+    }
+
+    @Test
     fun box64PackageMustMatchGuestArm64GlibcInterpreter() {
         assertTrue(BuranCpuSelection.isGlibcBox64(executable(183, "/lib/ld-linux-aarch64.so.1")))
         assertFalse(BuranCpuSelection.isGlibcBox64(executable(183, "/system/bin/linker64")))

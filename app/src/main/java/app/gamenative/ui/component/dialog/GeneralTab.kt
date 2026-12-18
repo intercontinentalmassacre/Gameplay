@@ -205,7 +205,7 @@ fun GeneralTabContent(
             val variants = if (state.html5Available || config.gameRuntime == "html5")
                 state.containerVariants + "HTML5" else state.containerVariants
             val selected = if (config.gameRuntime == "html5") "HTML5" else config.containerVariant
-            SettingsListDropdown(
+            if (variants.size > 1 || variants.none { it.equals(selected, true) }) SettingsListDropdown(
                 colors = settingsTileColors(),
                 title = { Text(text = stringResource(R.string.container_variant)) },
                 value = variants.indexOfFirst { it.equals(selected, true) }.coerceAtLeast(0),
@@ -419,7 +419,11 @@ fun GeneralTabContent(
                 singleLine = true,
             )
         }
-        ContainerAdvancedSettings(disclose = state.isPerContainer, titleRes = R.string.system_menu_audio) {
+        ContainerAdvancedSettings(
+            disclose = state.isPerContainer,
+            titleRes = R.string.system_menu_audio,
+            summary = state.audioDrivers.firstOrNull { StringUtils.parseIdentifier(it) == config.audioDriver },
+        ) {
             // Sync audioDriverIndex when config.audioDriver changes (e.g., when wine version changes)
             LaunchedEffect(config.audioDriver) {
                 val driverIndex = state.audioDrivers.indexOfFirst {
@@ -528,6 +532,15 @@ fun GeneralTabContent(
                             config.copy(launchBionicSteam = false)
                         }
                     },
+                )
+            }
+            if (config.launchRealSteam) {
+                SettingsSwitch(
+                    colors = settingsTileColorsAlt(),
+                    title = { Text(stringResource(R.string.steam_headless_title)) },
+                    subtitle = { Text(stringResource(R.string.steam_headless_detail)) },
+                    state = config.headlessSteam,
+                    onCheckedChange = { state.config.value = config.copy(headlessSteam = it) },
                 )
             }
             val steamTypeItems = listOf("Normal", "Light", "Ultra Light")

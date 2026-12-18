@@ -79,7 +79,10 @@ internal object Containers {
     /** Engine whose container the game is assigned to, if any. */
     fun assignedEngine(context: Context, gameId: String, external: Boolean): WindowsEngine? {
         val root = gameRoot(context, gameId, external)
-        return WindowsEngine.entries.firstOrNull { assignment(root, it).isFile }
+        val active = root.resolve(".active-engine").takeIf(File::isFile)?.readText()
+        return WindowsEngine.entries.firstOrNull { it.name == active && assignment(root, it).isFile }
+            ?: WindowsEngine.entries.filter { assignment(root, it).isFile }
+                .maxByOrNull { assignment(root, it).lastModified() }
     }
 
     fun selected(context: Context, gameId: String, engine: WindowsEngine, external: Boolean = false): WineContainer {
@@ -92,7 +95,9 @@ internal object Containers {
 
     fun assign(context: Context, gameId: String, containerId: String, external: Boolean = false) {
         val container = find(context, containerId)
-        write(assignment(gameRoot(context, gameId, external), container.engine), container.id)
+        val root = gameRoot(context, gameId, external)
+        write(assignment(root, container.engine), container.id)
+        write(root.resolve(".active-engine"), container.engine.name)
     }
 
     fun create(context: Context, engine: WindowsEngine, name: String): WineContainer {

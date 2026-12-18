@@ -1,7 +1,9 @@
 package org.buran.runtime
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import org.buran.runtime.display.GuestScreenSize
 import android.content.Context
+import android.os.Bundle
 import android.system.Os
 import java.io.File
 import java.io.RandomAccessFile
@@ -24,6 +26,8 @@ internal object WindowsProbe {
 
     private fun installLocked(context: Context, native: File): File {
         val root = File(context.buranFilesDir, "wine-runtime")
+        val install = WineRuntimeInstall(root)
+        install.recover()
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
         val payload = context.assets.open("wine-payload.id").bufferedReader().use { it.readText() }
         if (root.resolve(".payload").takeIf { it.isFile }?.readText() == payload) {
@@ -34,7 +38,7 @@ internal object WindowsProbe {
             return root
         }
         val stage = File(context.buranFilesDir, "wine-staging")
-        stage.deleteRecursively()
+        stage.deleteTreeNoFollow()
         check(stage.mkdir()) { "Не удалось создать каталог Wine" }
         ZipInputStream(context.assets.open("wine-runtime.zip").buffered()).use { zip ->
             while (true) {
@@ -56,8 +60,7 @@ internal object WindowsProbe {
         linkRuntime(context, stage, native)
         stage.resolve(".payload").writeText(payload)
         stage.resolve(".version").writeText(stamp)
-        root.deleteRecursively()
-        check(stage.renameTo(root)) { "Не удалось установить комплект Wine" }
+        install.publish(stage)
         return root
     }
 
@@ -87,8 +90,11 @@ internal object WindowsProbe {
         fexDirectory: File? = null,
         dependencies: SteamInstallDependencies? = null,
         onDependencyInstalling: () -> Unit = {},
+        installedDxvk: DxvkComponents.Installed? = null,
+        dxvkEnvironment: Map<String, String> = emptyMap(),
+        graphics: Bundle? = null,
     ): Process {
-        val helper = desktopExit?.let { "Z:" + installExitHelper(context).path.replace('/', '\\') }
+        val helper = desktopExit?.let { "Z:" + installExitHelper(context, game?.bits ?: 64).path.replace('/', '\\') }
         val probe = "buran-window.exe".takeIf { game == null && !desktop }
         val executable = game?.let { "G:\\" + it.exe.replace('/', '\\') } ?: probe?.let { "C:\\$it" }
         val command = if (desktop) wineDesktopCommand(executable, gameArguments, helper,
@@ -100,12 +106,13 @@ internal object WindowsProbe {
             Containers.directory(context, Containers.selected(context, it.id, WindowsEngine.FEX, external != null))
         }
         return startCommand(context, probe, command, environment, game = game, external = external, containerState = prefix,
-            fexDirectory = fexDirectory, dependencies = dependencies, onDependencyInstalling = onDependencyInstalling)
+            fexDirectory = fexDirectory, dependencies = dependencies, onDependencyInstalling = onDependencyInstalling,
+            installedDxvk = installedDxvk, dxvkEnvironment = dxvkEnvironment, graphics = graphics)
     }
 
-    private fun installExitHelper(context: Context): File {
+    fun installExitHelper(context: Context, bits: Int): File {
         val tools = context.buranFilesDir.resolve("wine-tools").apply { mkdirs() }
-        val helper = tools.resolve("buran-desktop-exit.exe")
+        val helper = tools.resolve(if (bits == 32) "buran-desktop-exit-x86.exe" else "buran-desktop-exit.exe")
         val staged = File.createTempFile("buran-exit-", ".tmp", tools)
         try {
             context.assets.open(helper.name).use { input ->
@@ -152,15 +159,28 @@ internal object WindowsProbe {
         check(stop in 0..1 && runServerCommand("-w") == 0) { "Не удалось завершить Wine-сервер игры" }
     }
 
+    fun installDisplayFont(context: Context, prefix: File) {
+        val windows = prefix.resolve("drive_c/windows")
+        val fonts = windows.resolve("fonts").takeIf { it.isDirectory }
+            ?: windows.resolve("Fonts").apply { mkdirs() }
+        val font = File(fonts, "DejaVuSans.ttf")
+        if (font.length() > 0) return
+        val pending = File.createTempFile(".font-", ".tmp", fonts)
+        try {
+            context.assets.open("wine-display-font.ttf").use { input ->
+                pending.outputStream().use { input.copyTo(it) }
+            }
+            Os.rename(pending.path, font.path)
+        } finally {
+            pending.delete()
+        }
+    }
+
     private fun prepareFiles(context: Context, prefix: File, fexDirectory: File? = null): File {
         val root = install(context, File(context.applicationInfo.nativeLibraryDir))
         val drive = File(prefix, "drive_c").apply { mkdirs() }
         val system = File(drive, "windows/system32").apply { mkdirs() }
-        val fonts = File(drive, "windows/Fonts").apply { mkdirs() }
-        val font = File(fonts, "DejaVuSans.ttf")
-        if (!font.isFile) context.assets.open("wine-display-font.ttf").use { input ->
-            font.outputStream().use { input.copyTo(it) }
-        }
+        installDisplayFont(context, prefix)
         val fex = fexDirectory ?: WcpFiles.activeFexDirectory(context) ?: root.resolve("fex/system32")
         for (name in listOf("libwow64fex.dll", "libarm64ecfex.dll")) {
             val temp = File(system, ".$name.new")
@@ -190,7 +210,10 @@ internal object WindowsProbe {
                              game: InstalledGame? = null, external: ExternalWindowsLaunch? = null,
                              containerState: File? = null, fexDirectory: File? = null,
                              dependencies: SteamInstallDependencies? = null,
-                             onDependencyInstalling: () -> Unit = {}): Process {
+                             onDependencyInstalling: () -> Unit = {},
+                             installedDxvk: DxvkComponents.Installed? = null,
+                             dxvkEnvironment: Map<String, String> = emptyMap(),
+                             graphics: Bundle? = null): Process {
         val prefix = containerState ?: context.buranFilesDir.resolve(prefixName)
         val root = prepareFiles(context, prefix, fexDirectory)
         if (needsPreparation(prefix)) bootstrap(context, root, prefix)
@@ -240,15 +263,33 @@ internal object WindowsProbe {
                 throw error
             }
         }
-        return startWine(context, root, prefix, guestCommand, workingDirectory, environment, log)
+        if (game == null) return startWine(context, root, prefix, guestCommand, workingDirectory, environment, log)
+
+        val dxvk = DxvkComponents.prepareWow64(prefix, installedDxvk)
+        val image = context.filesDir.resolve("imagefs/usr/lib")
+        val graphicsLibrary = image.takeIf { it.resolve("libvulkan.so.1").isFile }
+        val driverEnvironment = if (graphicsLibrary != null) {
+            TurnipDrivers.bionicEnvironment(context, graphics, systemFallback = true,
+                hasNativeDxvk = dxvk.hasNativeDxvk)
+        } else emptyMap()
+        check(graphicsLibrary != null || !dxvk.hasNativeDxvk) { "В ImageFS отсутствует Vulkan loader для DXVK" }
+        val gameEnvironment = environment + driverEnvironment +
+            ("WINEDLLOVERRIDES" to "winemenubuilder.exe=d;${dxvk.overrides}") +
+            if (!dxvk.hasNativeDxvk) emptyMap() else dxvkEnvironment + BionicShaderCaches.dxvkStateCache(
+                context.buranFilesDir, game.id, graphics?.getString("dxvkVersion").orEmpty(), game.bits,
+            )
+        return startWine(context, root, prefix, guestCommand, workingDirectory, gameEnvironment, log,
+            graphicsLibrary = graphicsLibrary)
     }
 
     private fun startWine(
         context: Context, root: File, prefix: File, args: List<String>, cwd: File,
         overrides: Map<String, String>, output: String, stdout: File? = null,
+        graphicsLibrary: File? = null,
     ): Process {
         val native = File(context.applicationInfo.nativeLibraryDir)
-        val libraryPath = listOfNotNull(overrides["BURAN_TURNIP_LOADER_DIR"],
+        val wrapperLibraries = TurnipDrivers.wrapperLibraryPath(context.filesDir.resolve("imagefs"), overrides)
+        val libraryPath = listOfNotNull(overrides["BURAN_TURNIP_LOADER_DIR"], wrapperLibraries, graphicsLibrary?.path,
             root.resolve("lib/wine/aarch64-unix").path, native.path).joinToString(":")
         val baseEnvironment = mapOf(
             "BURAN_WINE_ROOT" to root.path, "WINEPREFIX" to prefix.path,

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Adds diagnostic logging to wlroots Xwayland startup and gamescope's callback."""
+"""Patch the native wlroots and Gamescope build used by BNL."""
 import pathlib
 import sys
 
 home = pathlib.Path.home()
 server = home / "gs-build/wlroots/xwayland/server.c"
 wlserver = home / "gs-build/gamescope/src/wlserver.cpp"
+steamcompmgr = home / "gs-build/gamescope/src/steamcompmgr.cpp"
 
 def patch(path: pathlib.Path, needle: str, insertion: str, label: str) -> None:
     text = path.read_text()
@@ -40,6 +41,44 @@ patch(
     "\tdpy = XOpenDisplay( get_nested_display_name() );\n"
     "\tfprintf(stderr, \"BNL-GS: XOpenDisplay -> %p\\n\", (void *)dpy);",
     "BNL-GS: ready callback",
+)
+
+patch(
+    steamcompmgr,
+    """	if ( gamescope::OwningRc<CVulkanTexture> pTexture = s_BufferMemos.LookupVulkanTexture( buf ) )
+	{
+		// Going from OwningRc -> Rc now.
+		commit->vulkanTex = pTexture;
+		return commit;
+	}
+
+	struct wlr_dmabuf_attributes dmabuf = {0};
+	gamescope::OwningRc<gamescope::IBackendFb> pBackendFb;
+	if ( wlr_buffer_get_dmabuf( buf, &dmabuf ) )
+	{
+		pBackendFb = GetBackend()->ImportDmabufToBackend( &dmabuf );
+	}""",
+    """	struct wlr_dmabuf_attributes dmabuf = {0};
+	const bool isDmabuf = wlr_buffer_get_dmabuf( buf, &dmabuf );
+	gamescope::OwningRc<gamescope::IBackendFb> pBackendFb;
+	// BNL: Reused CPU buffers need a fresh upload on every commit.
+	if ( isDmabuf )
+	{
+		if ( gamescope::OwningRc<CVulkanTexture> pTexture = s_BufferMemos.LookupVulkanTexture( buf ) )
+		{
+			commit->vulkanTex = pTexture;
+			return commit;
+		}
+		pBackendFb = GetBackend()->ImportDmabufToBackend( &dmabuf );
+	}""",
+    "BNL: Reused CPU buffers need a fresh upload",
+)
+
+patch(
+    steamcompmgr,
+    "	s_BufferMemos.MemoizeBuffer( buf, std::move( pOwnedTexture ) );",
+    "	if ( isDmabuf )\n		s_BufferMemos.MemoizeBuffer( buf, std::move( pOwnedTexture ) );",
+    "if ( isDmabuf )\n		s_BufferMemos.MemoizeBuffer",
 )
 
 print("done")

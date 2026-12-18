@@ -13,6 +13,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 internal object DxvkComponents {
     const val EXTRA = "buranGraphics"
     private val names = setOf("d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll")
+    private val vkd3d = setOf("d3d12.dll", "d3d12core.dll")
     private val required = setOf("d3d11.dll", "dxgi.dll")
     private val settings = setOf("DXVK_ASYNC", "DXVK_GPLASYNCCACHE", "DXVK_STATE_CACHE", "DXVK_CONFIG",
         "DXVK_FEATURE_LEVEL", "DXVK_FRAME_RATE")
@@ -25,23 +26,29 @@ internal object DxvkComponents {
     }
 
     class Installed internal constructor(internal val x64: Map<String, File>, internal val x86: Map<String, File>) {
-        fun files(bits: Int): Map<String, File> =
-            (if (bits == 64) x64 else x86).takeIf { it.keys.containsAll(required) }.orEmpty()
+        fun files(bits: Int): Map<String, File> {
+            val files = if (bits == 64) x64 else x86
+            if (!files.keys.containsAll(required)) return emptyMap()
+            return if (files.keys.containsAll(vkd3d)) files else files - vkd3d
+        }
     }
 
     fun resolve(context: Context, graphics: Bundle?): Installed? {
         val entries = graphics?.getStringArrayList("dxvkFiles") ?: return null
-        require(entries.size <= names.size * 2) { "Неверный состав пакета DXVK" }
+        require(entries.size <= (names.size + vkd3d.size) * 2) { "Неверный состав пакета DXVK" }
         val roots = listOf(context.filesDir.resolve("contents/DXVK"),
             context.buranFilesDir.resolve("dxvk-selected")).map { it.canonicalFile.toPath() }
+        val vkd3dRoot = context.filesDir.resolve("contents/VKD3D").canonicalFile.toPath()
         val x64 = linkedMapOf<String, File>()
         val x86 = linkedMapOf<String, File>()
         for (entry in entries) {
             val target = entry.substringBefore('=')
             val name = target.substringAfter('/')
-            require('=' in entry && name in names) { "Неверный файл пакета DXVK" }
+            require('=' in entry && (name in names || name in vkd3d)) { "Неверный файл пакета DXVK" }
             val source = File(entry.substringAfter('=')).canonicalFile
-            require(roots.any { source.toPath().startsWith(it) } && source.isFile) { "Пакет DXVK недоступен" }
+            val allowed = if (name in vkd3d) source.toPath().startsWith(vkd3dRoot)
+                else roots.any { source.toPath().startsWith(it) }
+            require(allowed && source.isFile) { "Пакет DXVK недоступен" }
             when (target.substringBefore('/')) {
                 "system32" -> if (isWindowsDll(source, 0x8664, 0x20b)) x64.putUnique(name, source)
                 "syswow64" -> if (isWindowsDll(source, 0x014c, 0x10b)) x86.putUnique(name, source)
@@ -70,14 +77,55 @@ internal object DxvkComponents {
             characteristics and 0x2000 != 0 && optionalMagic == magic
         }
 
-    fun install(prefix: File, installed: Installed?, bits: Int): String? {
-        val files = installed?.files(bits).orEmpty()
-        if (files.isEmpty()) return null
+    data class Prepared(val hasNativeDxvk: Boolean, val overrides: String)
+
+    fun prepareWow64(prefix: File, installed: Installed?): Prepared {
+        fun usableFiles(bits: Int): Map<String, File> {
+            val files = installed?.files(bits).orEmpty()
+            return if ("d3d9.dll" in files) files else files - "d3d8.dll"
+        }
+        val x64 = usableFiles(64)
+        val x86 = usableFiles(32)
+        if (x64.isEmpty() && x86.isEmpty()) return Prepared(false, overrides(emptySet()))
+
         val windows = prefix.resolve("drive_c/windows").canonicalFile
-        val destination = windows.resolve(if (bits == 64) "system32" else "syswow64").canonicalFile
-        require(destination.parentFile == windows && destination.isDirectory) { "Каталог DLL Wine недоступен" }
-        copyInstalled(files, destination)
-        return files.keys.joinToString(",") { it.removeSuffix(".dll") }
+        val system32 = windows.resolve("system32").canonicalFile
+        val syswow64 = windows.resolve("syswow64").canonicalFile
+        require(listOf(system32, syswow64).all { it.parentFile == windows && it.isDirectory } &&
+            system32 != syswow64) { "Каталог DLL Wine недоступен" }
+
+        val nativeOnly = x64.keys intersect x86.keys
+        val nativeWithFallback = (x64.keys + x86.keys - nativeOnly).filterTo(mutableSetOf()) { name ->
+            val otherDirectory = if (name in x64) syswow64 else system32
+            canFallBackToBuiltin(otherDirectory.resolve(name))
+        }
+        // D3D11 and DXGI need to come from the same implementation.
+        if (!(nativeOnly + nativeWithFallback).containsAll(required)) {
+            nativeWithFallback.removeAll(required + "d3d10core.dll")
+        }
+        if ("d3d9.dll" !in nativeOnly && "d3d9.dll" !in nativeWithFallback) {
+            nativeWithFallback.remove("d3d8.dll")
+        }
+        if (!(nativeOnly + nativeWithFallback).containsAll(vkd3d + required)) {
+            nativeWithFallback.removeAll(vkd3d)
+        }
+        val native = nativeOnly + nativeWithFallback
+        copyInstalled(x64.filterKeys { it in native }, system32)
+        copyInstalled(x86.filterKeys { it in native }, syswow64)
+        return Prepared(native.isNotEmpty(), overrides(nativeOnly, nativeWithFallback))
+    }
+
+    private fun canFallBackToBuiltin(file: File): Boolean {
+        if (!Files.exists(file.toPath(), NOFOLLOW_LINKS)) return true
+        // A persistent prefix might contain a native DLL from a previous DXVK selection.
+        if (!file.isFile) return false
+        return RandomAccessFile(file, "r").use { input ->
+            val signature = ByteArray(21)
+            if (input.length() < 64 + signature.size) return@use false
+            input.seek(64)
+            input.readFully(signature)
+            signature.decodeToString().substringBefore('\u0000') in setOf("Wine builtin DLL", "Wine placeholder DLL")
+        }
     }
 
     fun copyInstalled(files: Map<String, File>, directory: File) {
@@ -92,10 +140,12 @@ internal object DxvkComponents {
         }
     }
 
-    fun overrides(nativeFiles: Set<String>): String {
+    fun overrides(nativeFiles: Set<String>, nativeWithFallback: Set<String> = emptySet()): String {
         val native = nativeFiles.joinToString(",") { it.removeSuffix(".dll") }
-        val builtin = (names - nativeFiles).joinToString(",") { it.removeSuffix(".dll") }
+        val fallback = nativeWithFallback.joinToString(",") { it.removeSuffix(".dll") }
+        val builtin = (names - nativeFiles - nativeWithFallback).joinToString(",") { it.removeSuffix(".dll") }
         return listOfNotNull(native.takeIf(String::isNotEmpty)?.plus("=n"),
+            fallback.takeIf(String::isNotEmpty)?.plus("=n,b"),
             builtin.takeIf(String::isNotEmpty)?.plus("=b")).joinToString(";")
     }
 

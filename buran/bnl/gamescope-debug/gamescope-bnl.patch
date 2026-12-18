@@ -1,0 +1,157 @@
+--- a/src/Utils/Process.cpp
++++ b/src/Utils/Process.cpp
+@@ -506,6 +506,8 @@
+ 
+     pid_t SpawnProcessInWatchdog( char **argv, bool bRespawn, std::function<void()> fnPreambleInChild )
+     {
++        if ( getenv( "BNL_NO_REAPER" ) )
++            return SpawnProcess( argv, fnPreambleInChild );
+         std::vector<char *> args;
+         args.push_back( (char *)"gamescopereaper" );
+         if ( bRespawn )
+--- a/src/reshade_effect_manager.cpp
++++ b/src/reshade_effect_manager.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include <stb_image.h>
+ #define STB_IMAGE_RESIZE_IMPLEMENTATION
++#include <climits>
+ #include <stb_image_resize.h>
+ 
+ #include <mutex>
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1850,17 +1850,17 @@
+ 		commit->fifo = false;
+ 	}
+ 
+-	if ( gamescope::OwningRc<CVulkanTexture> pTexture = s_BufferMemos.LookupVulkanTexture( buf ) )
+-	{
+-		// Going from OwningRc -> Rc now.
+-		commit->vulkanTex = pTexture;
+-		return commit;
+-	}
+-
+ 	struct wlr_dmabuf_attributes dmabuf = {0};
++	const bool isDmabuf = wlr_buffer_get_dmabuf( buf, &dmabuf );
+ 	gamescope::OwningRc<gamescope::IBackendFb> pBackendFb;
+-	if ( wlr_buffer_get_dmabuf( buf, &dmabuf ) )
+-	{
++	// BNL: Reused CPU buffers need a fresh upload on every commit.
++	if ( isDmabuf )
++	{
++		if ( gamescope::OwningRc<CVulkanTexture> pTexture = s_BufferMemos.LookupVulkanTexture( buf ) )
++		{
++			commit->vulkanTex = pTexture;
++			return commit;
++		}
+ 		pBackendFb = GetBackend()->ImportDmabufToBackend( &dmabuf );
+ 	}
+ 
+@@ -1873,7 +1873,8 @@
+ 
+ 	commit->vulkanTex = pOwnedTexture;
+ 
+-	s_BufferMemos.MemoizeBuffer( buf, std::move( pOwnedTexture ) );
++	if ( isDmabuf )
++		s_BufferMemos.MemoizeBuffer( buf, std::move( pOwnedTexture ) );
+ 
+ 	return commit;
+ }
+@@ -8782,12 +8783,20 @@
+ 	int	xres_major, xres_minor;
+ 
+ 	ctx->xwayland_server = xwayland_server;
+-	ctx->dpy = xwayland_server->get_xdisplay();
++	for (int attempt = 0; attempt < 1200 && !ctx->dpy; attempt++) {
++		ctx->dpy = xwayland_server->get_xdisplay();
++		if (ctx->dpy)
++			break;
++		if (attempt % 20 == 0)
++			fprintf(stderr, "BNL-GS: waiting for display (%d)\n", attempt);
++		usleep(50000);
++	}
+ 	if (!ctx->dpy)
+ 	{
+ 		xwm_log.errorf("Can't open display");
+ 		exit(1);
+ 	}
++	fprintf(stderr, "BNL-GS: steamcompmgr got display %p\n", (void *)ctx->dpy);
+ 
+ 	if (!setup_error_handlers)
+ 	{
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -39,6 +39,7 @@
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/types/wlr_touch.h>
+ #include <wlr/types/wlr_drm.h>
++#include <thread>
+ #include <wlr/util/log.h>
+ #include <wlr/xwayland/server.h>
+ #include <wlr/types/wlr_xdg_shell.h>
+@@ -260,7 +261,17 @@
+ 	if (!xwayland_server->options.no_touch_pointer_emulation)
+ 		wl_log.infof("Xwayland doesn't support -noTouchPointerEmulation, touch events might get duplicated");
+ 
+-	dpy = XOpenDisplay( get_nested_display_name() );
++	fprintf(stderr, "BNL-GS: ready callback, opening %s\n", get_nested_display_name());
++	std::thread([this]() {
++		Display *local = nullptr;
++		for (int attempt = 0; attempt < 400 && local == nullptr; attempt++) {
++			local = XOpenDisplay(get_nested_display_name());
++			if (local == nullptr)
++				usleep(250000);
++		}
++		fprintf(stderr, "BNL-GS: deferred XOpenDisplay -> %p (attempts)\n", (void *)local);
++		dpy = local;
++	}).detach();
+ }
+ 
+ void gamescope_xwayland_server_t::xwayland_ready_callback(struct wl_listener *listener, void *data)
+diff --git a/subprojects/wlroots/xwayland/server.c b/subprojects/wlroots/xwayland/server.c
+index 8401c9e6..cb1f56c8 100644
+--- a/subprojects/wlroots/xwayland/server.c
++++ b/subprojects/wlroots/xwayland/server.c
+@@ -105,6 +105,16 @@ noreturn static void exec_xwayland(struct wlr_xwayland_server *server,
+ 	snprintf(wayland_socket_str, sizeof(wayland_socket_str), "%d", server->wl_fd[1]);
+ 	setenv("WAYLAND_SOCKET", wayland_socket_str, true);
+ 
++	{
++		int accept0 = -1, accept1 = -1;
++		socklen_t len0 = sizeof(accept0), len1 = sizeof(accept1);
++		getsockopt(server->x_fd[0], SOL_SOCKET, SO_ACCEPTCONN, &accept0, &len0);
++		getsockopt(server->x_fd[1], SOL_SOCKET, SO_ACCEPTCONN, &accept1, &len1);
++		fprintf(stderr, "BNL-WLR: listenfd %d/%d accept=%d/%d flags=%d/%d\n",
++			server->x_fd[0], server->x_fd[1], accept0, accept1,
++			fcntl(server->x_fd[0], F_GETFD), fcntl(server->x_fd[1], F_GETFD));
++	}
++	fprintf(stderr, "BNL-WLR: exec_xwayland display=:%d\n", server->display);
+ 	wlr_log(WLR_INFO, "Starting Xwayland on :%d", server->display);
+ 
+ 	// Closes stdout/stderr depending on log verbosity
+@@ -244,6 +254,7 @@ static int xserver_handle_ready(int fd, uint32_t mask, void *data) {
+ 		 */
+ 		char buf[64];
+ 		ssize_t n = read(fd, buf, sizeof(buf));
++		fprintf(stderr, "BNL-WLR: displayfd mask=%u n=%zd\n", mask, n);
+ 		if (n < 0 && errno != EINTR) {
+ 			/* Clear mask to signal start failure after reaping child */
+ 			wlr_log_errno(WLR_ERROR, "read from Xwayland display_fd failed");
+@@ -254,7 +265,7 @@ static int xserver_handle_ready(int fd, uint32_t mask, void *data) {
+ 		}
+ 	}
+ 
+-	while (waitpid(server->pid, NULL, 0) < 0) {
++	while (waitpid(server->pid, NULL, WNOHANG) < 0) {
+ 		if (errno == EINTR) {
+ 			continue;
+ 		}
+@@ -411,6 +422,7 @@ static bool server_start(struct wlr_xwayland_server *server) {
+ }
+ 
+ static int xwayland_socket_connected(int fd, uint32_t mask, void *data) {
++	fprintf(stderr, "BNL-WLR: socket_connected fd=%d mask=%u\n", fd, mask);
+ 	struct wlr_xwayland_server *server = data;
+ 
+ 	wl_event_source_remove(server->x_fd_read_event[0]);

@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,6 +61,10 @@ fun BootingSplash(
     progress: Float = -1f,
 ) {
     val heroImageUrl = state.bootingSplashHeroImageUrl
+    val context = LocalContext.current
+    val hiddenPointer = remember(context) {
+        PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
+    }
     AnimatedVisibility(
         visible = state.showBootingSplash,
         enter = fadeIn(tween(220)),
@@ -69,6 +76,7 @@ fun BootingSplash(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerHoverIcon(hiddenPointer, overrideDescendants = true)
                 .background(MaterialTheme.colorScheme.background),
         ) {
             if (useHeroBackdrop) {

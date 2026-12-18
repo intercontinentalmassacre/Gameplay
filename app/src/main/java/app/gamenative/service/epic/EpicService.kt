@@ -1,5 +1,7 @@
 package app.gamenative.service.epic
 
+import org.buran.runtime.files.deleteTreeNoFollow
+import app.gamenative.utils.StoreInstallPaths
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -196,15 +198,15 @@ class EpicService : Service() {
             return MarkerUtils.hasPartialInstall(installPath)
         }
 
-        private fun getPartialInstallPaths(context: Context): Set<String> {
-            val roots = buildList {
-                add(EpicConstants.internalEpicGamesPath(context))
-                if (app.gamenative.PrefManager.externalStoragePath.isNotBlank()) {
-                    add(EpicConstants.externalEpicGamesPath())
-                }
-            }.distinct()
+        private fun installRoots(context: Context) = buildList {
+            add(EpicConstants.internalEpicGamesPath(context))
+            if (app.gamenative.PrefManager.externalStoragePath.isNotBlank()) {
+                add(EpicConstants.externalEpicGamesPath())
+            }
+        }.distinct()
 
-            return roots.asSequence()
+        private fun getPartialInstallPaths(context: Context): Set<String> {
+            return installRoots(context).asSequence()
                 .flatMap { root -> MarkerUtils.findResumablePartialInstalls(root).asSequence() }
                 .toSet()
         }
@@ -240,17 +242,8 @@ class EpicService : Service() {
                 }
 
                 val path = if (game.installPath.isNotEmpty()) game.installPath else EpicConstants.getGameInstallPath(context, game.appName)
-                if (File(path).exists()) {
-                    Timber.tag("Epic").i("Deleting installation folder: $path")
-                    val deleted = File(path).deleteRecursively()
-                    if (deleted) {
-                        Timber.tag("Epic").i("Successfully deleted installation folder")
-                    } else {
-                        Timber.tag("Epic").w("Failed to delete some files in installation folder")
-                    }
-                    MarkerUtils.removeMarker(path, Marker.DOWNLOAD_COMPLETE_MARKER)
-                    MarkerUtils.removeMarker(path, Marker.DOWNLOAD_IN_PROGRESS_MARKER)
-                }
+                val install = StoreInstallPaths.checkedDirectory(path, installRoots(context))
+                check(install.deleteTreeNoFollow()) { "Could not remove Epic game directory: $install" }
 
                 // Uninstall from database (keeps the entry but marks as not installed)
                 instance.epicManager.uninstall(appId)
@@ -759,10 +752,10 @@ class EpicService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!hasActiveOperations()) {
-            Timber.tag("Epic").i("Task removed and no active work — stopping service")
+            Timber.tag("Epic").i("Task removed and no active work â€” stopping service")
             stopSelf()
         } else {
-            Timber.tag("Epic").i("Task removed but active work exists — keeping service alive")
+            Timber.tag("Epic").i("Task removed but active work exists â€” keeping service alive")
         }
     }
 

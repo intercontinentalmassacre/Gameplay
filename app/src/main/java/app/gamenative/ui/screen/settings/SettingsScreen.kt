@@ -155,7 +155,7 @@ internal val settingsSearchEntries = listOf(
     SettingsSearchEntry(SettingsCategory.LIBRARY, R.string.settings_interface_second_screen_default_panel_title, listOf("thor", "companion", "стартовая панель", "второй экран")),
     SettingsSearchEntry(SettingsCategory.DOWNLOADS, R.string.save_backup_keep_title),
     SettingsSearchEntry(SettingsCategory.DOWNLOADS, R.string.settings_interface_wifi_only_title, listOf("wifi", "wi-fi", "сеть")),
-    SettingsSearchEntry(SettingsCategory.DOWNLOADS, R.string.settings_interface_external_storage_title, listOf("storage", "sd", "карта памяти")),
+    SettingsSearchEntry(SettingsCategory.DOWNLOADS, R.string.game_install_destination, listOf("storage", "sd", "карта памяти", "путь", "папка", "накопитель")),
     SettingsSearchEntry(SettingsCategory.DOWNLOADS, R.string.settings_interface_download_server_title, listOf("network", "server", "сервер загрузки")),
     SettingsSearchEntry(SettingsCategory.SYSTEM, R.string.settings_debug_wine_channels_title),
     SettingsSearchEntry(SettingsCategory.SYSTEM, R.string.settings_debug_view_log_title),

@@ -118,11 +118,10 @@ in the sense of GPL-3.0 Â§0 ("based on").
 It presents a DRM device to the compositor, publishes the composited frames to an
 Android `SurfaceControl` layer, and forwards injected input to the compositor's Wayland
 seat. The payload also ships the same project's guest Vulkan ICD shim
-(`lib/libadrenotools_gamescope.so`), built from revision
-`c77095f22ecba46202739127f9dd7df2dde5ac26`.
+(`lib/libadrenotools_gamescope.so`), from the upstream Gamescope 20261213.3 distribution.
 
-The APK library comes from GameNative's Gamescope 20261116.1 update
-(`548c647c7d411be0ed6362bae2abe6b84157ee32`). The upstream source repository provides
+The APK library comes from GameNative commit 1bcd8bd0 (gamenative-drm a244fd7).
+The upstream source repository provides
 `tools/build-android.sh` to build the Android library and ICD shim, and
 `tools/build-gn-activate.sh` to build the payload's Windows activation helper.
 
@@ -380,8 +379,8 @@ Full license text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
 
 **Component:** gamescope (the micro-compositor)
 **Author:** Valve Corporation
-**Source:** https://github.com/GameNative/gamescope/tree/1cf09581999630f08964cc6d174b09fda00b6690
-(20261116.1 Android build), https://github.com/ValveSoftware/gamescope (upstream)
+**Source:** https://github.com/GameNative/gamescope
+(20261213.3 Android build), https://github.com/ValveSoftware/gamescope (upstream)
 **License:** BSD 2-Clause
 
 The Gamescope display-server path in GameNative is built from Valve's gamescope
@@ -418,7 +417,7 @@ POSSIBILITY OF SUCH DAMAGE.
 ## XWayland
 
 **Component:** `Xwayland`
-**Location:** the downloaded `gamescope-gamenative-20261116.1.tzst` payload (`bin/Xwayland`)
+**Location:** the downloaded `gamescope-gamenative-20261213.3.tzst` payload (`bin/Xwayland`)
 **Source:** https://gitlab.freedesktop.org/xorg/xserver
 **License:** MIT
 
@@ -469,16 +468,15 @@ DEALINGS IN THE SOFTWARE.
 **Location:** `app/src/main/assets/gamenative-audio-guest.tzst`, installed at runtime
 into the container image as `usr/lib/alsa-lib/libasound_module_pcm_gamenative.so` and
 `usr/share/alsa/gamenative.conf`
-**Source:** https://github.com/GameNative/gamenative-audio/tree/fae5e10ab9ca3983d982de4d0f89fe451577049e
+**Source:** https://github.com/GameNative/gamenative-audio/tree/567a8ad
 **License:** LGPL-2.1-or-later (GNU Lesser General Public License v2.1 or later)
 **Copyright:** (C) 2026 GameNative
 
 The payload is packed from the linked revision by `scripts/pack-alsa-asset.sh`,
 which rebuilds the plugin from source and writes the archive; running it reproduces the
 shipped payload from the same revision.
-The bundled archive is the artifact published in
-https://github.com/utkarshdalal/GameNative/pull/2476/commits/682ba12cb92d70bf6678a1c9f5ebe8bad6b3750e.
-Its SHA-256 is `c31153e6ddbfc14503d973a37917ee73629996553b7798d37fd9a5b0600877d8`.
+The bundled archive comes from https://github.com/utkarshdalal/GameNative/commit/69ae9509.
+Its SHA-256 is 0e6697b92dd78a5890ed4d4cb8da88b4fe82c4e994e6541463ac8f056bb03809.
 
 GNAudio is GameNative's audio engine and its ALSA plugin, written in Rust. It is a single shared object: the engine is a static dependency of the plugin, so
 there is nothing else to install, and no Wine-side driver, daemon, socket or helper
@@ -589,3 +587,105 @@ from DroidDeck's pack-proot-7800e188363f2b99 release. The archive SHA-256 is
 * Corresponding build script, patches, configuration and pinned sources: https://github.com/Droid-Deck/DroidDeck/tree/a3e8b4414567f6b75505206ad5278551c1bd483a/tools/proot
 * PRoot: https://github.com/termux/proot/tree/4dba3afbf3a63af89b4d9c1a59bf2bda10f4d10f (GPL-2.0-or-later). The GPL v2 text is in app/src/main/cpp/proot/src/COPYING.
 * talloc 2.4.3: https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz (LGPL-3.0-or-later).
+
+## GameNative runtime updates
+
+Source: https://github.com/utkarshdalal/GameNative/tree/1c10e136 (GPL-3.0).
+The legacy wrapper is from commit b4854de6. The SteamDB detection rules are credited in app/src/main/assets/filedetect/LICENSE.
+
+## Winlator-NeuralScale (in-game upscaler)
+
+**Project:** Winlator-NeuralScale, commit `a0ab6b0f`
+**Author:** michaelisomer-cyber (omer)
+**Source:** https://github.com/michaelisomer-cyber/Winlator-NeuralScale
+**License:** GPL-3.0-or-later (the same license as this application)
+
+The Vulkan upscaler layer is built by `gamenative-drm` as
+`libVkLayer_gamescope_npu.so` and shipped in the gamescope payload; its Windows
+bridge DLLs (`nvngx.dll`, `nvapi64.dll`, `amd_fidelityfx_{vk,dx12}.dll`, the FSR
+2/3 upscaler stubs and the XeSS bridge) are built from the same project's
+`app/src/main/cpp/fsr4npu_win/`. Permission for the adoption was given publicly by
+the author in the project's announcement thread, on condition of credit.
+
+Gameplay downloads neuralscale-20261214.1.tzst on demand and verifies its SHA-256 before extraction.
+It carries five kinds of file:
+
+- **Windows bridge DLLs and the AMD shader/weight packs**, built from the same project's
+  `app/src/main/cpp/fsr4npu_win/` and its `assets/fsr4/`, AMD MIT for the FidelityFX
+  material.
+- **Qualcomm QNN / QAIRT runtime**, proprietary to Qualcomm:
+  `libQnnHtp.so`, `libQnnHtpPrepare.so`, `libQnnHtpNetRunExtensions.so`,
+  `libQnnSystem.so`, `libQnnHtpV79Stub.so`, `libQnnHtpV81Stub.so`.
+  Source: Qualcomm AI Engine Direct SDK (QAIRT). Supplied under Qualcomm's own terms,
+  not under this application's license; no licence text is reproduced here because the
+  SDK is distributed by Qualcomm on acceptance of their agreement.
+- **Hexagon HTP skels**, proprietary to Qualcomm:
+  `adsp/libQnnHtpV73Skel.so`, `adsp/libQnnHtpV79Skel.so`, `adsp/libQnnHtpV81Skel.so`, with
+  the matching `libQnnHtpV73Stub.so`, `V79Stub.so`, `V81Stub.so` beside `libQnnHtp.so`.
+- **The Vulkan layer**, `layer/libVkLayer_gamescope_npu.so`, built from the same project's
+  `app/src/main/cpp/fsr4npu/` under GPL-3.0-or-later — the same license as this
+  application — and audited through `gamenative-drm/tools/check-exports.sh`.
+- **The handheld NPU switch**, `npu/<kernel>/enable_cdsp_<kernel>.ko` — one directory per
+  kernel, `6.6.87` and `5.15.123` — and the two shell scripts beside them. The scripts are
+  `gamenative-drm`'s own, GPL-3.0-or-later. The modules register the CDSP platform device the vendors ship
+  disabled; they are **GPL-2.0**, by yantalibal-null (`yantalibal-null/Nexagon-sm8750`),
+  and both are built in `gamenative-drm`'s tree — the 6.6 image from that project's
+  `src/mod.c` plus the `mod_meta.S` from its `AYN_Odin3_Ultra_Hexagon_NPU_Guide.md` carried
+  unmodified (`neuralscale/npu/6.6.87/src/`, matching the device-tested image bit for bit,
+  sha256 `a06279d1…5c1c`), the 5.15 image by Kbuild from `neuralscale/npu/5.15.123/src/`. The
+  corresponding source therefore ships in the same repository as each binary.
+
+No per-arch NPU graph binaries are shipped: that backend compiles its graphs on device
+via `libQnnHtpPrepare.so`. A payload that cannot be staged costs the upscaler for that
+launch and nothing else.
+
+**Snapdragon Game Super Resolution 2 (`sgsr2_convert.spv`, `sgsr2_activate.spv`,
+`sgsr2_upscale.spv`).** The `sgsr2` backend runs Qualcomm's SGSR 2 compute passes,
+compiled to SPIR-V from https://github.com/SnapdragonGameStudios/snapdragon-gsr and
+shipped in the same archive. They are under the BSD 3-Clause License:
+
+```
+Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+## LZMA SDK (7z decoder)
+
+**Library:** LZMA SDK 18.05 (7z archive reader, LZMA and BCJ2 decoders)
+**Author:** Igor Pavlov
+**Source:** https://www.7-zip.org/sdk.html
+**License:** Public domain
+
+The sources under `app/src/main/cpp/sevenzx/lzma/` are the unmodified C files of the
+LZMA SDK, which its author has placed in the public domain. They are built into
+`app/src/main/jniLibs/arm64-v8a/lib7zx.so`, a small command-line decoder the app
+runs to unpack a game's own Social Club installer (a 7z self-extractor) into the
+Wine prefix. The wrapper in `app/src/main/cpp/sevenzx/sevenzx.c` is part of this
+application and covered by its GPL-3.0 licence.
+
+Source and build instructions: https://github.com/utkarshdalal/GameNative/tree/1c10e13614647674776ced1dade0a74768b4fc26/app/src/main/cpp/sevenzx

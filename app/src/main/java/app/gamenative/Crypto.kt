@@ -25,6 +25,8 @@ object Crypto {
     // Thread 'Safety'
     private fun getCipher(): Cipher = Cipher.getInstance(TRANSFORMATION)
 
+    // First use may come from two stores. Only one caller should create the shared key.
+    @Synchronized
     private fun getKey(): SecretKey {
         val existingKey = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
         return existingKey?.secretKey ?: createKey()

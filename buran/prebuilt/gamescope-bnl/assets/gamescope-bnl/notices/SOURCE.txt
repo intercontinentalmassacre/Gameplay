@@ -1,0 +1,17 @@
+Gamescope 3.16.29 for the BNL compositor
+Source https://github.com/ValveSoftware/gamescope/tree/8f212644c46460549035971ab914421180f61a7c
+Prebuilt SHA-256 a10fea42a4d62c9de28b6bdab6b8e9a2a1078029d89d30fae008230223b1dd39
+
+Bundled source dependencies and revisions
+wlroots https://gitlab.freedesktop.org/wlroots/wlroots d783533489e1f75d6886c2ab5c5960090ef268f8
+libliftoff https://gitlab.freedesktop.org/emersion/libliftoff 8b08dc1c14fd019cc90ddabe34ad16596b0691f4
+vkroots https://github.com/Joshua-Ashton/vkroots 20733b938267dcac60f6ac105dbb757f9cc8df9c
+ReShade https://github.com/Joshua-Ashton/reshade 696b14cd6006ae9ca174e6164450619ace043283
+SPIRV-Headers https://github.com/KhronosGroup/SPIRV-Headers f6f78c717057ac7f5f3ea021f3f962aaf9d4da7e
+GLM https://github.com/g-truc/glm 0af55ccecd98d4e5a8d1fad7de25ba429d60e863
+stb https://github.com/nothings/stb 5736b15f7ea0ffb08dd38af21067c314d6a3aae9
+
+The Gameplay source tree contains the corresponding changes in
+buran/bnl/gamescope-debug/gamescope-bnl.patch and the build recipe in
+buran/bnl/gamescope-debug/README.md. This bundle contains the Gamescope executable
+and notices. Its dynamically linked libraries come from the Gamescope guest.

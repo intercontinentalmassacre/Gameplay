@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.os.Build
 import android.system.Os
@@ -294,6 +295,6 @@ object BnlProbe {
             ?.filter { it.isDirectory && it.name.contains('-') }
             ?.sortedByDescending { it.lastModified() }
             ?: return
-        sessions.drop(2).forEach { it.deleteRecursively() }
+        sessions.drop(2).forEach { it.deleteTreeNoFollow() }
     }
 }

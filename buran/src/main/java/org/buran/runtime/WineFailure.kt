@@ -8,7 +8,8 @@ internal fun wineFailure(program: String, exitCode: Int, log: File): String {
     val summary = "$program завершился с кодом $exitCode."
     val lines = runCatching {
         RandomAccessFile(log, "r").use { file ->
-            val count = file.length().coerceAtMost(16_384).toInt()
+            // A presentation fault can be followed by thousands of Wine lock warnings.
+            val count = file.length().coerceAtMost(512 * 1024L).toInt()
             val start = file.length() - count
             file.seek(start)
             val buffer = ByteArray(count).also(file::readFully)
@@ -24,6 +25,8 @@ internal fun wineFailure(program: String, exitCode: Int, log: File): String {
     // Wine uses error-level logging for recoverable diagnostics. Show only explicit failure messages.
     val diagnostic = lines.lastOrNull {
         it.startsWith("wine: Unhandled exception", ignoreCase = true) ||
+            it.startsWith("wine: Unhandled page fault", ignoreCase = true) ||
+            it.contains(":err:vulkan:vkQueuePresentKHR Exception ", ignoreCase = true) ||
             it.startsWith("Unhandled exception:", ignoreCase = true) ||
             it.startsWith("Trace/breakpoint trap", ignoreCase = true) ||
             it.startsWith("Fatal signal ", ignoreCase = true) ||

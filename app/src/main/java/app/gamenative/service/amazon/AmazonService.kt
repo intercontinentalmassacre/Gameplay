@@ -1,5 +1,7 @@
 package app.gamenative.service.amazon
 
+import org.buran.runtime.files.deleteTreeNoFollow
+import app.gamenative.utils.StoreInstallPaths
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -105,7 +107,7 @@ class AmazonService : Service() {
 
             // First-time start: always sync without throttle
             if (!hasPerformedInitialSync) {
-                Timber.i("[Amazon] First-time start — starting service with initial sync")
+                Timber.i("[Amazon] First-time start â€” starting service with initial sync")
                 intent.action = ACTION_SYNC_LIBRARY
                 context.startForegroundService(intent)
                 return
@@ -120,7 +122,7 @@ class AmazonService : Service() {
                 intent.action = ACTION_SYNC_LIBRARY
             } else {
                 val remainingMinutes = (SYNC_THROTTLE_MILLIS - timeSinceLastSync) / 1000 / 60
-                Timber.i("[Amazon] Starting service without sync — throttled (${remainingMinutes}min remaining)")
+                Timber.i("[Amazon] Starting service without sync â€” throttled (${remainingMinutes}min remaining)")
             }
             context.startForegroundService(intent)
         }
@@ -156,7 +158,7 @@ class AmazonService : Service() {
                         svc.amazonManager.deleteAllNonInstalledGames()
                         Timber.tag("Amazon").i("All non-installed Amazon games removed from database")
                     } else {
-                        Timber.tag("Amazon").w("Service not running during logout — cleaning up DB via entry point")
+                        Timber.tag("Amazon").w("Service not running during logout â€” cleaning up DB via entry point")
                         val dao = EntryPointAccessors
                             .fromApplication(context.applicationContext, AmazonDaoEntryPoint::class.java)
                             .amazonGameDao()
@@ -178,13 +180,13 @@ class AmazonService : Service() {
 
         /** Trigger a manual library sync, bypassing throttle. */
         fun triggerLibrarySync(context: Context) {
-            Timber.i("[Amazon] Manual sync requested — bypassing throttle")
+            Timber.i("[Amazon] Manual sync requested â€” bypassing throttle")
             val intent = Intent(context, AmazonService::class.java)
             intent.action = ACTION_MANUAL_SYNC
             context.startForegroundService(intent)
         }
 
-        // ── Install queries ───────────────────────────────────────────────────
+        // â”€â”€ Install queries â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         /** Fetch and cache total download size for a game. */
         suspend fun fetchDownloadSize(productId: String): Long? {
@@ -368,7 +370,7 @@ class AmazonService : Service() {
             return exeFile.path
         }
 
-        /** Deprecated name kept for call-site compatibility — delegates to [getInstallPath]. */
+        /** Deprecated name kept for call-site compatibility â€” delegates to [getInstallPath]. */
         fun getInstalledGamePath(gameId: String): String? = getInstallPath(gameId)
 
         /** Check whether an installed game has a newer live version. */
@@ -394,7 +396,7 @@ class AmazonService : Service() {
             return AmazonApiClient.isUpdateAvailable(productId, currentVersion, token) ?: false
         }
 
-        // ── Download management ───────────────────────────────────────────────
+        // â”€â”€ Download management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         /** Returns the active [DownloadInfo] for [productId], or null if not downloading. */
         fun getDownloadInfo(productId: String): DownloadInfo? =
@@ -403,15 +405,15 @@ class AmazonService : Service() {
         fun getActiveDownloads(): Map<String, DownloadInfo> =
             getInstance()?.activeDownloads?.let { HashMap(it) } ?: emptyMap()
 
-        private fun getPartialInstallPaths(context: Context): Set<String> {
-            val roots = buildList {
-                add(AmazonConstants.internalAmazonGamesPath(context))
-                if (app.gamenative.PrefManager.externalStoragePath.isNotBlank()) {
-                    add(AmazonConstants.externalAmazonGamesPath())
-                }
-            }.distinct()
+        private fun installRoots(context: Context) = buildList {
+            add(AmazonConstants.internalAmazonGamesPath(context))
+            if (app.gamenative.PrefManager.externalStoragePath.isNotBlank()) {
+                add(AmazonConstants.externalAmazonGamesPath())
+            }
+        }.distinct()
 
-            return roots.asSequence()
+        private fun getPartialInstallPaths(context: Context): Set<String> {
+            return installRoots(context).asSequence()
                 .flatMap { root -> MarkerUtils.findResumablePartialInstalls(root).asSequence() }
                 .toSet()
         }
@@ -584,101 +586,13 @@ class AmazonService : Service() {
                 try {
                     val game = instance.amazonManager.getGameById(productId)
                         ?: return@withContext Result.failure(Exception("Game not found: $productId"))
-                    if (game.installPath.isNotBlank() && File(game.installPath).exists()) {
+                    val path = game.installPath.ifBlank { AmazonConstants.getGameInstallPath(context, game.title) }
+                    val install = StoreInstallPaths.checkedDirectory(path, installRoots(context))
+                    if (game.installPath.isNotBlank() && install.exists()) {
                         instance.amazonDownloadManager.recoverUpdate(context, game)
                     }
-
-                    val path = game.installPath.ifEmpty {
-                        AmazonConstants.getGameInstallPath(context, game.title)
-                    }
-                    if (File(path).exists()) {
-                        val installDir = File(path)
-                        val manifestFile = File(context.filesDir, "manifests/amazon/$productId.proto")
-
-                        if (manifestFile.exists()) {
-                            // ── Manifest-based uninstall ─────────────────────────
-                            Timber.tag("Amazon").i("Manifest-based uninstall for $productId")
-                            try {
-                                val manifest = AmazonManifest.parse(manifestFile.readBytes())
-                                var deletedFiles = 0
-                                var failedFiles = 0
-
-                                for (mf in manifest.allFiles) {
-                                    val file = File(installDir, mf.unixPath)
-                                    if (file.exists()) {
-                                        if (file.delete()) {
-                                            deletedFiles++
-                                        } else {
-                                            failedFiles++
-                                            Timber.tag("Amazon").w("Failed to delete: ${file.absolutePath}")
-                                        }
-                                    }
-                                }
-
-                                // Walk directories bottom-up and remove empty ones
-                                val dirs = mutableSetOf<File>()
-                                for (mf in manifest.allFiles) {
-                                    var parent = File(installDir, mf.unixPath).parentFile
-                                    while (parent != null && parent != installDir && parent.toPath().startsWith(installDir.toPath())) {
-                                        dirs.add(parent)
-                                        parent = parent.parentFile
-                                    }
-                                }
-                                // Sort deepest-first so child dirs are removed before parents
-                                for (dir in dirs.sortedByDescending { it.absolutePath.length }) {
-                                    if (dir.exists() && dir.isDirectory && (dir.listFiles()?.isEmpty() == true)) {
-                                        dir.delete()
-                                    }
-                                }
-
-                                // Remove the install dir itself if it's now empty
-                                if (installDir.exists() && installDir.isDirectory &&
-                                    (installDir.listFiles()?.isEmpty() == true)
-                                ) {
-                                    installDir.delete()
-                                }
-
-                                Timber.tag("Amazon").i(
-                                    "Manifest-based uninstall complete: $deletedFiles deleted, $failedFiles failed"
-                                )
-                            } catch (e: Exception) {
-                                Timber.tag("Amazon").w(e, "Manifest parse failed — falling back to recursive delete")
-                                installDir.deleteRecursively()
-                            }
-                        } else {
-                            // ── Fallback: recursive delete ───────────────────────
-                            Timber.tag("Amazon").i("No cached manifest — recursive delete: $path")
-                            installDir.deleteRecursively()
-                        }
-
-                        MarkerUtils.removeMarker(path, Marker.DOWNLOAD_COMPLETE_MARKER)
-                        MarkerUtils.removeMarker(path, Marker.DOWNLOAD_IN_PROGRESS_MARKER)
-
-                        // Remove metadata residue and ensure uninstall leaves no resumable state behind.
-                        val downloadInfoDir = File(installDir, ".DownloadInfo")
-                        if (downloadInfoDir.exists()) {
-                            downloadInfoDir.deleteRecursively()
-                        }
-
-                        if (installDir.exists()) {
-                            val amazonRoot = File(AmazonConstants.defaultAmazonGamesPath(context)).canonicalFile
-                            val installCanonical = installDir.canonicalFile
-                            val isUnderAmazonRoot = installCanonical.path == amazonRoot.path ||
-                                installCanonical.path.startsWith("${amazonRoot.path}${File.separator}")
-
-                            if (isUnderAmazonRoot) {
-                                installCanonical.deleteRecursively()
-                            } else {
-                                Timber.tag("Amazon").w(
-                                    "Skipping final recursive uninstall cleanup outside Amazon root: ${installCanonical.path}"
-                                )
-                            }
-
-                            Timber.tag("Amazon").i(
-                                "[UNINSTALL] cleanup productId=$productId installDirExists=${installCanonical.exists()} path=${installCanonical.path}"
-                            )
-                        }
-                    }
+                    // Managed installs are removed as a whole. Never delete paths supplied by a manifest.
+                    check(install.deleteTreeNoFollow()) { "Could not remove Amazon game directory: $install" }
 
                     instance.amazonManager.markUninstalled(productId)
 
@@ -719,7 +633,7 @@ class AmazonService : Service() {
             }
         }
 
-        // ── Game verification ─────────────────────────────────────────────────
+        // â”€â”€ Game verification â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         /** Result of verifying installed files against cached manifest. */
         data class VerificationResult(
@@ -755,7 +669,7 @@ class AmazonService : Service() {
 
                     val manifestFile = File(context.filesDir, "manifests/amazon/$productId.proto")
                     if (!manifestFile.exists()) {
-                        return@withContext Result.failure(Exception("No cached manifest — reinstall to enable verification"))
+                        return@withContext Result.failure(Exception("No cached manifest â€” reinstall to enable verification"))
                     }
 
                     val manifest = AmazonManifest.parse(manifestFile.readBytes())
@@ -788,7 +702,7 @@ class AmazonService : Service() {
                             continue
                         }
 
-                        // SHA-256 check (algorithm 0) — skip if hash not available
+                        // SHA-256 check (algorithm 0) â€” skip if hash not available
                         if (mf.hashAlgorithm == 0 && mf.hashBytes.isNotEmpty()) {
                             val digest = java.security.MessageDigest.getInstance("SHA-256")
                             file.inputStream().buffered().use { input ->
@@ -838,7 +752,7 @@ class AmazonService : Service() {
         }
     }
 
-    // ── Service lifecycle ─────────────────────────────────────────────────────
+    // â”€â”€ Service lifecycle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private val onEndProcess: (AndroidEvent.EndProcess) -> Unit = {
         stop()
@@ -863,7 +777,7 @@ class AmazonService : Service() {
 
         val shouldSync = when (intent?.action) {
             ACTION_MANUAL_SYNC -> {
-                Timber.i("[Amazon] Manual sync requested — bypassing throttle")
+                Timber.i("[Amazon] Manual sync requested â€” bypassing throttle")
                 true
             }
             ACTION_SYNC_LIBRARY -> {
@@ -875,9 +789,9 @@ class AmazonService : Service() {
                 val timeSinceLastSync = System.currentTimeMillis() - lastSyncTimestamp
                 val shouldResync = !hasPerformedInitialSync || timeSinceLastSync >= SYNC_THROTTLE_MILLIS
                 if (shouldResync) {
-                    Timber.i("[Amazon] Service restarted by Android — performing sync (initial=$hasPerformedInitialSync, elapsed=${timeSinceLastSync}ms)")
+                    Timber.i("[Amazon] Service restarted by Android â€” performing sync (initial=$hasPerformedInitialSync, elapsed=${timeSinceLastSync}ms)")
                 } else {
-                    Timber.d("[Amazon] Service restarted by Android — skipping sync (throttled)")
+                    Timber.d("[Amazon] Service restarted by Android â€” skipping sync (throttled)")
                 }
                 shouldResync
             }
@@ -889,7 +803,7 @@ class AmazonService : Service() {
 
         if (shouldSync) {
             if (syncInProgress) {
-                Timber.i("[Amazon] Sync already in progress — ignoring duplicate request")
+                Timber.i("[Amazon] Sync already in progress â€” ignoring duplicate request")
             } else {
                 backgroundSyncJob = serviceScope.launch { syncLibrary() }
             }
@@ -919,10 +833,10 @@ class AmazonService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!hasActiveOperations()) {
-            Timber.i("[Amazon] Task removed and no active work — stopping service")
+            Timber.i("[Amazon] Task removed and no active work â€” stopping service")
             stopSelf()
         } else {
-            Timber.i("[Amazon] Task removed but active work exists — keeping service alive")
+            Timber.i("[Amazon] Task removed but active work exists â€” keeping service alive")
         }
     }
 
@@ -931,14 +845,9 @@ class AmazonService : Service() {
     private suspend fun cleanupFailedInstall(context: Context, game: AmazonGame, installPath: String) {
         if (game.isInstalled) return
         withContext(Dispatchers.IO) {
-            MarkerUtils.removeMarker(installPath, Marker.DOWNLOAD_COMPLETE_MARKER)
-            MarkerUtils.removeMarker(installPath, Marker.DOWNLOAD_IN_PROGRESS_MARKER)
-
             runCatching {
-                val dir = File(installPath)
-                if (dir.exists()) {
-                    dir.deleteRecursively()
-                }
+                val dir = StoreInstallPaths.checkedDirectory(installPath, installRoots(context))
+                check(dir.deleteTreeNoFollow()) { "Could not remove partial Amazon install: $dir" }
             }.onFailure {
                 Timber.tag("Amazon").w(it, "Failed to clean partial install dir for ${game.productId}")
             }
@@ -957,7 +866,7 @@ class AmazonService : Service() {
         PluviaApp.events.emitJava(AndroidEvent.LibraryInstallStatusChanged(game.appId, GameSource.AMAZON))
     }
 
-    // ── Instance helpers (for callers that hold a direct reference) ───────────
+    // â”€â”€ Instance helpers (for callers that hold a direct reference) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     /** Instance-method accessor for callers using [getInstance]?. */
     fun getInstalledGamePath(gameId: String): String? = getInstallPath(gameId)
@@ -968,7 +877,7 @@ class AmazonService : Service() {
             amazonManager.refreshLibrary()
             lastSyncTimestamp = System.currentTimeMillis()
             hasPerformedInitialSync = true
-            Timber.i("[Amazon] Sync complete — next auto-sync in 15 minutes")
+            Timber.i("[Amazon] Sync complete â€” next auto-sync in 15 minutes")
         } catch (e: Exception) {
             Timber.e(e, "[Amazon] Library sync failed")
         } finally {

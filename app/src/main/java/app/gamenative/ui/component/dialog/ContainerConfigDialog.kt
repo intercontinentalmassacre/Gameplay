@@ -424,6 +424,11 @@ fun ContainerConfigDialog(
         val customResolutionValidationErrorRef = remember { mutableStateOf<String?>(null) }
         var customResolutionValidationError by customResolutionValidationErrorRef
 
+        LaunchedEffect(appId) {
+            if (!default && appId != null) kotlinx.coroutines.withContext(Dispatchers.IO) {
+                app.gamenative.neuralscale.UpscalerDetection.scan(context, appId)
+            }
+        }
         LaunchedEffect(visible) {
             if (visible) {
                 showCustomResolutionDialog = false

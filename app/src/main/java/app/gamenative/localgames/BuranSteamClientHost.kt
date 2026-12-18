@@ -3,12 +3,10 @@ package app.gamenative.localgames
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import app.gamenative.BuildConfig
 import app.gamenative.PrefManager
 import app.gamenative.R
 import app.gamenative.SteamBootstrap
 import app.gamenative.service.SteamService
-import app.gamenative.utils.ContainerComponentPreparation
 import app.gamenative.utils.launchdependencies.BionicSteamAssetsDependency
 import app.gamenative.utils.launchdependencies.LaunchDependencyCallbacks
 import com.winlator.container.Container
@@ -25,6 +23,7 @@ import java.util.Locale
 import java.util.stream.Collectors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
 import timber.log.Timber
 
 internal object BuranSteamClientHost {
@@ -44,31 +43,22 @@ internal object BuranSteamClientHost {
 
     private data class SteamProton(val version: String, val wine: File, val helper: File?, val bridgeRoot: File? = null)
 
-    private fun selectProton(context: Context, container: Container?): SteamProton {
-        val configured = BuranInstalledProton.configuredVersion(container)
-        val major = configured?.substringAfter("proton-")?.substringBefore('.')?.toIntOrNull()
-        if (configured != null && major != null) {
-            val selectedWine = BuranInstalledProton.resolve(context, configured)
-                ?: error(context.getString(R.string.buran_proton_not_installed, configured))
-            val alternatives = BionicSteamAssetsDependency.compatibleSteamKitVersions(configured)
-            for (version in listOf(configured) + alternatives) {
-                val wine = BuranInstalledProton.resolve(context, version) ?: continue
-                val library = wine.resolve("lib/wine")
-                val helper = library.resolve("i386-windows/steam.exe")
-                if (hasInstalledSteamKit(wine, library, helper)) {
-                    Timber.i("Buran Steam client uses Proton %s with Steam components from %s", configured, version)
-                    return SteamProton(configured, selectedWine, helper, library.takeIf { wine != selectedWine })
-                }
+    private fun selectProton(context: Context, installed: BuranInstalledProton.Selection): SteamProton {
+        val (configured, selectedWine) = installed
+        val alternatives = BionicSteamAssetsDependency.compatibleSteamKitVersions(configured)
+        for (version in listOf(configured) + alternatives) {
+            val wine = if (version == configured) selectedWine else BuranInstalledProton.resolve(context, version) ?: continue
+            val library = wine.resolve("lib/wine")
+            val helper = library.resolve("i386-windows/steam.exe")
+            if (hasInstalledSteamKit(wine, library, helper)) {
+                Timber.i("Buran Steam client uses Proton %s with Steam components from %s", configured, version)
+                return SteamProton(configured, selectedWine, helper, library.takeIf { wine != selectedWine })
             }
-            if (BionicSteamAssetsDependency.exactBridgeArchiveFor(configured) != null) {
-                return SteamProton(configured, selectedWine, null)
-            }
-            error(context.getString(R.string.buran_steam_client_unavailable))
         }
-        val wine = BuranInstalledProton.resolve(context, PROTON_ID)
-            ?: error(context.getString(R.string.buran_steam_client_unavailable))
-        Timber.i("Buran Steam client uses Proton %s compatibility fallback", PROTON_ID)
-        return SteamProton(PROTON_ID, wine, null)
+        if (BionicSteamAssetsDependency.exactBridgeArchiveFor(configured) != null) {
+            return SteamProton(configured, selectedWine, null)
+        }
+        error(context.getString(R.string.buran_steam_client_unavailable))
     }
 
     private fun hasInstalledSteamKit(wine: File, library: File, helper: File): Boolean = runCatching {
@@ -85,17 +75,21 @@ internal object BuranSteamClientHost {
     }.getOrDefault(false)
 
     /** Runs on the I/O dispatcher, after the guest bridge and Steam account are ready. */
-    suspend fun start(context: Context, intent: Intent, container: Container?, callbacks: LaunchDependencyCallbacks): Closeable {
+    suspend fun start(
+        context: Context, intent: Intent, container: Container?, callbacks: LaunchDependencyCallbacks,
+        installed: BuranInstalledProton.Selection,
+    ): Closeable {
         val steamId = SteamService.userSteamId
         val accountId = steamId?.convertToUInt64()
         val accountName = PrefManager.username
-        check(SteamService.isConnected && SteamService.isLoggedIn && accountId != null && accountId != 0L &&
-            accountId == PrefManager.steamUserSteamId64 && !accountName.isNullOrBlank()
-        ) { context.getString(R.string.buran_steam_client_sign_in_required) }
+        check(SteamService.isConnected && SteamService.isLoggedIn && accountId != null && accountId != 0L) {
+            context.getString(R.string.buran_steam_client_connection_timeout)
+        }
+        requireActiveAccount(context, accountId, accountName)
         val login = BuranSteamAuth.fromGameplay(accountId, PrefManager.refreshToken)
         if (login != null) {
             try {
-                return startAuthorized(context, intent, container, callbacks, accountId, accountName, login)
+                return startAuthorized(context, intent, container, callbacks, accountId, accountName, login, installed)
             } catch (error: SteamBootstrap.BuranLoginFailure) {
                 if (error.result !in rejectedLoginResults) throw error
             }
@@ -103,7 +97,7 @@ internal object BuranSteamClientHost {
         requireActiveAccount(context, accountId, accountName)
         val auth = BuranSteamAuth.authorize(context, accountId, accountName)
         try {
-            return startAuthorized(context, intent, container, callbacks, accountId, accountName, auth)
+            return startAuthorized(context, intent, container, callbacks, accountId, accountName, auth, installed)
         } catch (error: SteamBootstrap.BuranLoginFailure) {
             if (error.result !in rejectedLoginResults) throw error
             BuranSteamAuth.forgetRejected(context, accountId)
@@ -113,9 +107,18 @@ internal object BuranSteamClientHost {
 
     private val rejectedLoginResults = setOf(5, 15, 26)
 
+    // The game host logs on independently. A mobile CM reconnect can temporarily clear its live SteamID.
+    internal fun sameAccount(
+        expectedId: Long, expectedName: String, savedId: Long, savedName: String,
+        liveId: Long?, loggingOut: Boolean,
+    ): Boolean = !loggingOut && expectedId != 0L && expectedId == savedId &&
+        expectedName.isNotBlank() && expectedName.equals(savedName, ignoreCase = true) &&
+        (liveId == null || liveId == expectedId)
+
     private fun requireActiveAccount(context: Context, accountId: Long, accountName: String) {
-        check(SteamService.isConnected && SteamService.isLoggedIn && SteamService.userSteamId?.convertToUInt64() == accountId &&
-            PrefManager.steamUserSteamId64 == accountId && PrefManager.username.equals(accountName, ignoreCase = true)
+        val live = SteamService.userSteamId?.takeIf { it.isValid }?.convertToUInt64()
+        check(sameAccount(accountId, accountName, PrefManager.steamUserSteamId64, PrefManager.username,
+            live, SteamService.isLoggingOut)
         ) { context.getString(R.string.buran_steam_client_sign_in_required) }
     }
 
@@ -127,6 +130,7 @@ internal object BuranSteamClientHost {
         accountId: Long,
         accountName: String,
         auth: BuranSteamAuth.Authorization,
+        installed: BuranInstalledProton.Selection,
     ): Closeable {
         requireActiveAccount(context, accountId, accountName)
 
@@ -134,13 +138,7 @@ internal object BuranSteamClientHost {
         val account = accountId and 0xffffffffL
         check(account in 1L..0xffffffffL && steamAppId > 0)
         val titleKey = "$account/$steamAppId"
-        if (BuranInstalledProton.configuredVersion(container) == null && BuranInstalledProton.resolve(context, PROTON_ID) == null) {
-            ContainerComponentPreparation.ensureInstalled(
-                context, """{"containerVariant":"${Container.BIONIC}","wineVersion":"$PROTON_ID"}""",
-                callbacks.setLoadingMessage, callbacks.setLoadingProgress,
-            )
-        }
-        val proton = selectProton(context, container)
+        val proton = selectProton(context, installed)
         BionicSteamAssetsDependency.installAssets(
             context, callbacks,
             steamExeAsset = BionicSteamAssetsDependency.steamExeAssetFor(proton.version).takeIf { proton.helper == null },
@@ -198,34 +196,52 @@ internal object BuranSteamClientHost {
             }
             check(hasClientLibraries(libDir)) { context.getString(R.string.buran_steam_client_unavailable) }
             val lib = libDir.resolve("libsteamclient.so")
-            val home = File(context.filesDir, "buran-steam-host/$accountId/${auth.generation}")
-            val steamRoot = File(home, "Steam")
-            val breakpad = File(home, "breakpad")
-            check(listOf(File(steamRoot, "config"), breakpad).all { it.isDirectory || it.mkdirs() }) {
-                context.getString(R.string.buran_steam_client_unavailable)
-            }
             val sharedRemote = checkNotNull(intent.getStringExtra("steamRemoteDirectory")) {
                 context.getString(R.string.buran_steam_save_location_changed)
             }
-            BuranPrivatePrefixFiles.linkSteamHostUserdata(steamRoot, account, steamAppId, File(sharedRemote))
             val preparedGuest = prepareGuest(context, workspace, intent, container, libDir, account, prefixKey, proton)
             prepared = preparedGuest
             val guest = preparedGuest.bundle
-            requireActiveAccount(context, accountId, accountName)
-            host = SteamBootstrap.startBuran(
-                context, steamAppId, lib.path, home.path, MASTER, SERVICE,
-                mapOf(
-                    "LD_LIBRARY_PATH" to listOf(libDir, imageFs.libDir).distinct().joinToString(":") { it.path },
-                    "_STEAM_SETENV_MANAGER" to "1",
-                    "STEAM_BASE_FOLDER" to steamRoot.path,
-                    "BREAKPAD_DUMP_LOCATION" to breakpad.path,
-                    "ENABLE_VK_LAYER_VALVE_steam_overlay_1" to "0",
-                    "STEAMVIDEOTOKEN" to "1",
-                    "SteamOS" to "1",
-                    "SteamUser" to accountName,
-                ),
-                accountName, auth.refreshToken, accountId,
-            ) ?: error(context.getString(R.string.buran_steam_client_unavailable))
+            fun startHost(home: File): Closeable {
+                requireActiveAccount(context, accountId, accountName)
+                val steamRoot = home.resolve("Steam")
+                val breakpad = home.resolve("breakpad")
+                check(listOf(steamRoot.resolve("config"), breakpad).all { it.isDirectory || it.mkdirs() }) {
+                    context.getString(R.string.buran_steam_client_unavailable)
+                }
+                BuranPrivatePrefixFiles.linkSteamHostUserdata(steamRoot, account, steamAppId, File(sharedRemote))
+                return SteamBootstrap.startBuran(
+                    context, steamAppId, lib.path, home.path, MASTER, SERVICE,
+                    mapOf(
+                        "LD_LIBRARY_PATH" to listOf(libDir, imageFs.libDir).distinct().joinToString(":") { it.path },
+                        "_STEAM_SETENV_MANAGER" to "1",
+                        "STEAM_BASE_FOLDER" to steamRoot.path,
+                        "BREAKPAD_DUMP_LOCATION" to breakpad.path,
+                        "ENABLE_VK_LAYER_VALVE_steam_overlay_1" to "0",
+                        "STEAMVIDEOTOKEN" to "1",
+                        "SteamOS" to "1",
+                        "SteamUser" to accountName,
+                    ),
+                    accountName, auth.refreshToken, accountId,
+                ) ?: error(context.getString(R.string.buran_steam_client_unavailable))
+            }
+            var home = context.filesDir.resolve("buran-steam-host/$accountId/${auth.generation}")
+            host = try {
+                startHost(home)
+            } catch (error: SteamBootstrap.BuranLoginFailure) {
+                if (error.result != 0) throw error
+                // The native host uses 0 when logon did not produce a usable EResult.
+                // A fresh home lets it try the existing token without deleting cached data.
+                Timber.i("Retrying game Steam host after logon returned no result")
+                delay(1_000)
+                home = workspace.resolve("host-retry")
+                try {
+                    startHost(home)
+                } catch (retryError: SteamBootstrap.BuranLoginFailure) {
+                    if (retryError.result != 0) throw retryError
+                    error(context.getString(R.string.buran_steam_client_connection_timeout))
+                }
+            }
             requireActiveAccount(context, accountId, accountName)
             guest.putStringArrayList("environment", arrayListOf(
                 "Steam3Master=$MASTER", "SteamClientService=$SERVICE", "SteamUser=$accountName",
@@ -284,7 +300,7 @@ internal object BuranSteamClientHost {
         val imageFs = ImageFs.find(context)
         val wine = proton.wine
         val wineRoot = workspace.resolve(proton.version)
-        copyTree(wine, wineRoot, useHardLinks = true)
+        linkWineTree(wine, wineRoot)
 
         val bridgePrefix = "vendor-steam/proton10"
         val packagedBridge = hasPackagedBridge(context, proton.version)
@@ -352,8 +368,9 @@ internal object BuranSteamClientHost {
         val owned = context.filesDir.canonicalFile.resolve("buran-steam-prefixes/$prefixKey")
         check(owned == owned.canonicalFile)
         val prefix = owned.resolve(".wine")
-        BuranInstalledProton.preparePrefix(context, wine, proton.version, prefix, intent)
-        BuranInstalledProton.linkSteamSaves(prefix, intent)
+        val bundle = BuranInstalledProton.prepareRuntime(
+            context, container, intent, BuranInstalledProton.Selection(proton.version, wine), prefix,
+        )
         val drive = prefix.resolve("drive_c")
         val windows = drive.resolve("windows")
         fun privateDirectory(dir: File): File {
@@ -366,8 +383,6 @@ internal object BuranSteamClientHost {
         for ((arch, destination) in listOf("aarch64-windows" to system32, "i386-windows" to syswow64)) {
             replaceRuntimeFile(guestLib.resolve("$arch/lsteamclient.dll"), destination.resolve("lsteamclient.dll"))
         }
-        val fex = BuranInstalledProton.fexSystem32(context, container)
-            ?: error(context.getString(R.string.buran_steam_client_unavailable))
         val steam = privateDirectory(drive.resolve("Program Files (x86)/Steam"))
         val helper = proton.helper ?: imageFs.filesDir.resolve(BionicSteamAssetsDependency.steamExeAssetFor(proton.version))
         val dlls = imageFs.filesDir.resolve(BionicSteamAssetsDependency.STEAMCLIENT_DLLS_ARCHIVE)
@@ -382,7 +397,6 @@ internal object BuranSteamClientHost {
                 ?: error(context.getString(R.string.buran_steam_client_unavailable))
             replaceRuntimeFile(dll, steam.resolve(name))
         }
-        configureBuranWineDesktop(prefix, intent.getBooleanExtra("wineDesktop", true), intent.getStringExtra(BURAN_SCREEN_SIZE))
         val userRegFile = prefix.resolve("user.reg")
         if (userRegFile.isFile && !Files.isSymbolicLink(userRegFile.toPath())) {
             WineRegistryEditor(userRegFile).use { editor ->
@@ -396,39 +410,14 @@ internal object BuranSteamClientHost {
             }
         }
 
-        val source = container?.rootDir?.resolve(".wine/drive_c")
-        BuranPhysXDependencies.reuse(container, prefix)
-        if (source != null) {
-            // Keep the title's installed x86 VC80 SxS assemblies and manifests with their original names.
-            val assemblies = source.resolve("windows/winsxs")
-            val privateAssemblies = privateDirectory(windows.resolve("winsxs"))
-            val crt = Regex("x86_microsoft\\.vc80\\.crt_.*", RegexOption.IGNORE_CASE)
-            fun copyAssemblyFiles(from: File, to: File) {
-                from.listFiles().orEmpty().filter { crt.matches(it.name) }.forEach { assembly ->
-                    val target = to.resolve(assembly.name)
-                    if (target.exists() || Files.isSymbolicLink(target.toPath())) return@forEach
-                    if (assembly.isDirectory) copyTree(assembly.canonicalFile, target, useHardLinks = false)
-                    else if (assembly.isFile) Files.copy(assembly.toPath(), target.toPath())
-                }
-            }
-            copyAssemblyFiles(assemblies, privateAssemblies)
-            copyAssemblyFiles(assemblies.resolve("manifests"), privateDirectory(privateAssemblies.resolve("manifests")))
-        }
         val game = File(checkNotNull(intent.getStringExtra("gameDirectory"))).canonicalFile
         val gameProjection = projectGame(workspace, game)
         val common = privateDirectory(steam.resolve("steamapps/common"))
+        app.gamenative.utils.SteamUtils.linkBaseGame(intent.getIntExtra("steamAppId", 0), common)
         val steamGame = common.resolve(game.name)
-        val bundle = Bundle().apply {
+        bundle.apply {
             putString("wineRoot", wineRoot.path)
-            putString("prefix", prefix.path)
-            putString("fexSystem32", fex.path)
-            putStringArrayList("fexEnvironment", BuranCpuPackages.fexEnvironment(context, container))
-            BuranInstalledProton.wowBox64(context, container)?.let { putString("wowBox64", it.path) }
-            intent.getBundleExtra("buranGraphics")?.let { putBundle("buranGraphics", it) }
             putString("clientLibDirectory", libDir.path)
-            imageFs.libDir.resolve(BuildConfig.PRELOAD_BIONIC_SO).takeIf { it.isFile }?.let {
-                putString("wineWxLibrary", it.path)
-            }
             putLong("steamAccountId", accountId)
             gameProjection?.let { putString("gameProjection", it.path) }
         }
@@ -488,7 +477,7 @@ internal object BuranSteamClientHost {
         return output
     }
 
-    private fun copyTree(source: File, destination: File, useHardLinks: Boolean) {
+    private fun linkWineTree(source: File, destination: File) {
         val sourcePath = source.toPath()
         Files.walk(sourcePath).use { paths ->
             paths.forEach { path ->
@@ -496,8 +485,7 @@ internal object BuranSteamClientHost {
                 when {
                     Files.isDirectory(path, NOFOLLOW_LINKS) -> Files.createDirectories(target)
                     Files.isSymbolicLink(path) -> Files.createSymbolicLink(target, Files.readSymbolicLink(path))
-                    useHardLinks -> Files.createLink(target, path)
-                    else -> Files.copy(path, target, StandardCopyOption.COPY_ATTRIBUTES)
+                    else -> Files.createLink(target, path)
                 }
             }
         }

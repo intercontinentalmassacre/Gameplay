@@ -5,6 +5,7 @@ import com.winlator.core.KeyValueSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -13,6 +14,27 @@ import java.io.File
 class BuranGameLaunchTest {
     @get:Rule
     val files = TemporaryFolder()
+
+    @Test
+    fun translatorSelectionDoesNotDependOnWhichProtonWasChosen() {
+        assertTrue(BuranInstalledProton.usesWowBox64("Box64"))
+        assertFalse(BuranInstalledProton.usesWowBox64("fexcore"))
+        assertFalse(BuranInstalledProton.usesWowBox64(null))
+    }
+
+    @Test
+    fun steamHostSurvivesMobileReconnectButRejectsLogoutOrAccountSwitch() {
+        fun matches(saved: Long = 42, name: String = "user", live: Long? = null, logout: Boolean = false) =
+            BuranSteamClientHost.sameAccount(42, "User", saved, name, live, logout)
+
+        assertTrue(matches())
+        assertTrue(matches(live = 42))
+        assertFalse(matches(logout = true))
+        assertFalse(matches(saved = 0))
+        assertFalse(matches(saved = 43))
+        assertFalse(matches(live = 43))
+        assertFalse(matches(name = "other"))
+    }
 
     @Test
     fun borrowsSteamKitsOnlyBetweenProtonBuildsWithTheSameExplicitArchive() {
@@ -65,5 +87,22 @@ class BuranGameLaunchTest {
         assertNull(resolveGameExecutable(root, "/bin/RallyHeads.EXE"))
         assertNull(resolveGameExecutable(root, "C:/bin/RallyHeads.EXE"))
         assertNull(resolveGameExecutable(root, "README.txt"))
+    }
+
+    @Test
+    fun detectsSteamBesideAnExecutableNamedByTheLauncher() {
+        val root = files.newFolder("game").canonicalFile
+        val engine = root.resolve("engine").apply { mkdir() }
+        val target = engine.resolve("QuestViewer.exe").apply { writeText("engine") }
+        val dll = engine.resolve("steam_api.dll").apply { writeText("steam") }
+        val launcher = root.resolve("Audiosurf.exe").apply { writeText("MZ\u0000./engine/QuestViewer.exe\u0000") }
+
+        assertEquals(listOf(target.canonicalFile), findLauncherTargets(root, launcher))
+        assertTrue(hasSteamApiForGame(root, launcher))
+
+        val sdk = root.resolve("sdk").apply { mkdir() }
+        sdk.resolve("sample.exe").writeText("sample")
+        assertTrue(dll.renameTo(sdk.resolve(dll.name)))
+        assertFalse(hasSteamApiForGame(root, launcher))
     }
 }

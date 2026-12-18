@@ -29,13 +29,16 @@ internal class BionicSteamRuntime private constructor(
     private val relocationLibrary: File?,
     private val dri3Bridge: File?,
     private val environment: Map<String, String>,
-    private val fexEnvironment: Map<String, String>,
+    private val cpuEnvironment: Map<String, String>,
 ) {
     private var sessionEnv: Map<String, String>? = null
+    private val logName = if (steamLibs == null) "bionic-proton" else "bionic-steam"
+    val stderrName = "$logName-stderr.txt"
 
     fun start(
         context: Context, request: ExternalWindowsLaunch, display: Map<String, String>, args: List<String>,
         dependencies: SteamInstallDependencies? = null,
+        exitMarker: File? = null,
         onDependencyInstalling: () -> Unit = {},
         isCancelled: () -> Boolean = { false },
         onShaderPrewarm: () -> Unit = {},
@@ -72,10 +75,12 @@ internal class BionicSteamRuntime private constructor(
             "TMPDIR" to tmp,
         ) + (if (appId == null) emptyMap() else mapOf("SteamAppId" to "$appId", "SteamGameId" to "$appId")) +
             (if (steamLibs == null) TurnipDrivers.bionicEnvironment(context, graphics, systemFallback = true) else emptyMap()) +
-            gamepadEnvironment(context, display) + display.filterKeys { it.startsWith("SDL_") }
+            gamepadEnvironment(context, display) + display.filterKeys { it.startsWith("SDL_") } +
+            if (wineWxLibrary != null) mapOf("WINEMU_HOST_PKG" to context.packageName) else emptyMap()
         sessionEnv = session
         val system = prefix.resolve("drive_c/windows/system32")
         Files.createDirectories(system.toPath())
+        WindowsProbe.installDisplayFont(context, prefix)
         val cpuFiles = listOf("libwow64fex.dll", "libarm64ecfex.dll").associateWith { fexSystem32.resolve(it) } +
             wowBox64?.let { mapOf("wowbox64.dll" to it) }.orEmpty()
         for ((name, source) in cpuFiles) {
@@ -90,9 +95,8 @@ internal class BionicSteamRuntime private constructor(
             }
         }
         val loader = wine.resolve("bin/wine")
-        val logName = if (steamLibs == null) "bionic-proton" else "bionic-steam"
         val stdout = context.buranFilesDir.resolve("$logName-stdout.txt")
-        val stderr = context.buranFilesDir.resolve("$logName-stderr.txt")
+        val stderr = context.buranFilesDir.resolve(stderrName)
         stdout.writeText("")
         stderr.writeText("")
         fun command(directory: File, arguments: List<String>, env: Map<String, String> = session) =
@@ -156,11 +160,8 @@ internal class BionicSteamRuntime private constructor(
                     registry.delete()
                 }
             }
-            val dxvk = DxvkComponents.resolve(context, graphics)
-            DxvkComponents.install(prefix, dxvk, request.game.bits)
+            val dxvk = DxvkComponents.prepareWow64(prefix, DxvkComponents.resolve(context, graphics))
             val overrides = session["WINEDLLOVERRIDES"] ?: "winemenubuilder.exe=d"
-            val dxvkFiles = dxvk?.files(request.game.bits).orEmpty()
-            val dxvkOverrides = DxvkComponents.overrides(dxvkFiles.keys)
             val shaderLibraries = try {
                 dependencies?.legacyShaderLibraries(prefix, request.game.bits).orEmpty()
             } catch (error: InterruptedException) {
@@ -169,7 +170,7 @@ internal class BionicSteamRuntime private constructor(
                 Log.w("BuranShaderCache", "Could not prepare legacy shader libraries", error)
                 emptyList()
             }
-            val gameOverrides = listOfNotNull(overrides, dxvkOverrides,
+            val gameOverrides = listOfNotNull(overrides, dxvk.overrides,
                 shaderLibraries.takeIf { it.isNotEmpty() }?.joinToString(",", postfix = "=n,b")
             ).filter(String::isNotBlank).joinToString(";")
             val dri3Trace = if (dri3Bridge != null &&
@@ -177,27 +178,67 @@ internal class BionicSteamRuntime private constructor(
                 context.buranFilesDir.resolve("dri3-bridge-trace").isFile
             ) mapOf("BURAN_DRI3_BRIDGE" to "trace") else emptyMap()
             val driverEnvironment = TurnipDrivers.bionicEnvironment(context, graphics, systemFallback = true,
-                hasNativeDxvk = dxvkFiles.isNotEmpty())
-            val dxvkEnvironment = if (dxvkFiles.isEmpty()) emptyMap() else {
+                hasNativeDxvk = dxvk.hasNativeDxvk)
+            val dxvkEnvironment = if (!dxvk.hasNativeDxvk) emptyMap() else {
                 DxvkComponents.environment(graphics) + BionicShaderCaches.dxvkStateCache(
                     context.buranFilesDir, request.game.id, graphics?.getString("dxvkVersion").orEmpty(), request.game.bits,
                 )
             }
             val gameEnv = session + ("WINEDLLOVERRIDES" to gameOverrides) + dri3Trace +
-                driverEnvironment + fexEnvironment + dxvkEnvironment +
+                driverEnvironment + cpuEnvironment + dxvkEnvironment +
                 BionicShaderCaches.environment(context, request.game, image, driverEnvironment) +
-                if (wineWxLibrary != null) mapOf("WINEMU_HOST_PKG" to context.packageName) else emptyMap()
-            val game = launch(loader, cwd, listOf(executable) + args, gameEnv, dri3Bridge?.path)
+                displayOverrides(display, driverEnvironment)
+            val headless = graphics?.getBinder("headlessSteam")
+            val command = if (headless != null) listOf("C:\\Program Files (x86)\\Steam\\steam.exe") else listOf(executable) + args
+            val game = if (exitMarker == null) {
+                launch(loader, cwd, command, gameEnv, dri3Bridge?.path)
+            } else {
+                // A launcher's first process may exit as soon as the real game starts.
+                fun winePath(file: File) = "Z:" + file.path.replace('/', '\\')
+                val helper = winePath(WindowsProbe.installExitHelper(context, request.game.bits))
+                launch(loader, cwd, listOf(helper) + command,
+                    gameEnv + ("BURAN_DESKTOP_EXIT" to winePath(exitMarker)), dri3Bridge?.path)
+            }
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(stdout))
                 .redirectError(ProcessBuilder.Redirect.appendTo(stderr))
             val cancelled = BooleanSupplier { isCancelled() || Thread.currentThread().isInterrupted }
             if (cancelled.asBoolean) throw InterruptedException()
+            graphics?.getString("neuralscaleBackend")?.let { backend ->
+                runCatching {
+                    val bridge = Class.forName("app.gamenative.neuralscale.BuranNeuralScale")
+                    bridge.getMethod("prepare", Context::class.java, File::class.java, String::class.java, Map::class.java)
+                        .invoke(null, context, prefix, backend, game.environment())
+                }.onFailure { Log.w("Buran", "NeuralScale unavailable", it) }
+            }
             if (graphics?.getBoolean("fossilizeEnabled") == true) {
                 prepareFossilize(context, request.key, game.environment(), cancelled, Runnable(onShaderPrewarm))
+            }
+            org.buran.runtime.dotnet.DotNetCoreDetector.applyDefaults(request.directory, game.environment())
+            if (graphics?.getBoolean("hybridX64") == true) {
+                val hybrid = Class.forName("com.winlator.xenvironment.components.LinuxFexHybrid")
+                hybrid.getMethod("startBuran", Context::class.java, File::class.java, Map::class.java,
+                    String::class.java, String::class.java)
+                    .invoke(null, context, wine, game.environment(), display.getValue("BURAN_X11_SOCKET"), executable)
+            }
+            if (headless != null) {
+                val data = android.os.Parcel.obtain()
+                val reply = android.os.Parcel.obtain()
+                try {
+                    check(headless.transact(android.os.IBinder.FIRST_CALL_TRANSACTION, data, reply, 0))
+                    val values = checkNotNull(reply.readBundle())
+                    for (key in values.keySet()) {
+                        require(key.startsWith("STEAMHOST_") || key in setOf("PROTON_DISABLE_LSTEAMCLIENT", "PROTON_LIMIT_ADDRESS_SPACE"))
+                        game.environment()[key] = checkNotNull(values.getString(key))
+                    }
+                } finally {
+                    data.recycle()
+                    reply.recycle()
+                }
             }
             if (cancelled.asBoolean) throw InterruptedException()
             return game.start()
         } catch (error: Exception) {
+            stopNeuralScale()
             val interrupted = Thread.interrupted()
             try {
                 runCatching { stopServer(session) }.exceptionOrNull()?.let(error::addSuppressed)
@@ -240,7 +281,14 @@ internal class BionicSteamRuntime private constructor(
         }
     }
 
+    private fun stopNeuralScale() {
+        if (graphics?.containsKey("neuralscaleBackend") == true) {
+            runCatching { Class.forName("app.gamenative.neuralscale.BuranNeuralScale").getMethod("stop").invoke(null) }
+        }
+    }
+
     fun stop(guest: Process) {
+        stopNeuralScale()
         if (guest.isAlive) guest.destroy()
         stopServer(checkNotNull(sessionEnv))
         if (guest.isAlive) guest.destroyForcibly()
@@ -301,6 +349,12 @@ internal class BionicSteamRuntime private constructor(
                 "WINEDEBUG" to "-all,err+all",
                 "WINEDLLOVERRIDES" to "winemenubuilder.exe=d",
                 "FONTCONFIG_PATH" to image.resolve("usr/etc/fonts").path,
+                "XDG_DATA_DIRS" to image.resolve("usr/share").path,
+                "XDG_CONFIG_DIRS" to image.resolve("usr/etc/xdg").path,
+                "GST_PLUGIN_PATH" to image.resolve("usr/lib/gstreamer-1.0").path,
+                "GST_PLUGIN_FEATURE_RANK" to "ximagesink:3000",
+                "WINE_GST_NO_GL" to "1",
+                "WINE_DISABLE_FULLSCREEN_HACK" to "1",
             ))
             if (steamLibs != null) environment().putAll(mapOf(
                 "STEAM_BASE_FOLDER" to home.resolve("Steam").path,
@@ -317,6 +371,9 @@ internal class BionicSteamRuntime private constructor(
                 "SteamClientService" to "127.0.0.1:57344",
             ))
             environment().putAll(env)
+            TurnipDrivers.wrapperLibraryPath(image, environment())?.let { wrapper ->
+                environment()["LD_LIBRARY_PATH"] = wrapper + ":" + environment().getValue("LD_LIBRARY_PATH")
+            }
             val preloads = guestPreloads(environment()["LD_PRELOAD"], wineWxLibrary?.path, relocationLibrary?.path, renderer)
             if (preloads.isEmpty()) environment().remove("LD_PRELOAD")
             else environment()["LD_PRELOAD"] = preloads
@@ -326,6 +383,27 @@ internal class BionicSteamRuntime private constructor(
     companion object {
         const val EXTRA = "steamBionicRuntime"
 
+        internal fun displayOverrides(display: Map<String, String>, driver: Map<String, String>) = buildMap {
+            display["WINE_DISABLE_VULKAN_OPWR"]?.let { put("WINE_DISABLE_VULKAN_OPWR", it) }
+            display["MESA_VK_WSI_DEBUG"]?.let { required ->
+                val flags = listOfNotNull(driver["MESA_VK_WSI_DEBUG"], required)
+                    .flatMap { it.split(',') }.map(String::trim).filter(String::isNotEmpty).distinct()
+                val wrapper = driver["VK_DRIVER_FILES"]?.endsWith("/wrapper_icd.aarch64.json") == true
+                // Use a linear swapchain for Turnip's XPutImage path. A separate tiled
+                // image-to-buffer copy can leave the last partial tile stale.
+                val turnip = driver["ADRENOTOOLS_DRIVER_NAME"] in setOf("vulkan.ad07xx.so", "libvulkan_freedreno.so", "vulkan.freedreno.so")
+                val linear = wrapper && turnip && "sw" in flags && "buffer" !in flags && "linear" !in flags
+                put("MESA_VK_WSI_DEBUG", (if (linear) flags + "linear" else flags).joinToString(","))
+                // Xwayland without DRI3 presents through copies. Some Android wrappers
+                // still expose present-wait, leaving DXVK waiting after a fullscreen reset.
+                if ("sw" in flags && wrapper &&
+                    "WRAPPER_DISABLE_PRESENT_WAIT" !in driver && "NO_PRESENT_WAIT" !in driver) {
+                    put("WRAPPER_DISABLE_PRESENT_WAIT", "1")
+                    put("NO_PRESENT_WAIT", "1")
+                }
+            }
+        }
+
         internal fun guestPreloads(configured: String?, wineWx: String?, relocation: String? = null, renderer: String? = null): String {
             val libraries = configured.orEmpty().split(':', ' ')
                 .filter { it.isNotBlank() && it != wineWx && it != relocation && it != renderer }
@@ -334,6 +412,7 @@ internal class BionicSteamRuntime private constructor(
         }
 
         private val fexOption = Regex("FEX_[A-Z0-9_]+")
+        private val boxOption = Regex("BOX64_(DYNAREC(_[A-Z0-9_]+)?|NOBANNER|X11GLX|AVX|UNITYPLAYER|MMAP32)")
         private val runtimeNames = setOf(
             "SteamUser", "SteamAppUser", "STEAMID", "SteamOS", "STEAMVIDEOTOKEN", "ValvePlatformMutex",
             "Steam3Master", "SteamClientService", "SteamClientLaunch", "SteamEnv",
@@ -405,16 +484,16 @@ internal class BionicSteamRuntime private constructor(
                 }
                 name to assignment.substringAfter('=')
             }
-            val fexEnv = if (wow != null) emptyMap() else
-                bundle.getStringArrayList("fexEnvironment").orEmpty().associate { assignment ->
-                    val name = assignment.substringBefore('=')
-                    require('=' in assignment && fexOption.matches(name) && assignment.none(Char::isISOControl)) {
-                        "Недопустимый параметр FEX"
-                    }
-                    name to assignment.substringAfter('=')
+            val allowed = if (wow == null) fexOption else boxOption
+            val cpuEnv = bundle.getStringArrayList("cpuEnvironment").orEmpty().associate { assignment ->
+                val name = assignment.substringBefore('=')
+                require('=' in assignment && allowed.matches(name) && assignment.none(Char::isISOControl)) {
+                    "Недопустимый параметр эмулятора"
                 }
+                name to assignment.substringAfter('=')
+            }
             return BionicSteamRuntime(image, wine, prefix, fex, client, projection, account, home, wow,
-                bundle.getBundle("buranGraphics"), wineWx, relocation, dri3Bridge, env, fexEnv)
+                bundle.getBundle("buranGraphics"), wineWx, relocation, dri3Bridge, env, cpuEnv)
         }
     }
 }

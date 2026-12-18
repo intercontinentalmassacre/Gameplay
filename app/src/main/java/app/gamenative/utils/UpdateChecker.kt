@@ -29,7 +29,7 @@ data class UpdateInfo(
 object UpdateChecker {
     private const val repository = "intercontinentalmassacre/Gameplay"
     private const val latestReleaseUrl = "https://api.github.com/repos/$repository/releases/latest"
-    private const val metadataAssetName = "Gameplay-modern-release.json"
+    private val metadataAssetName = "Gameplay-${BuildConfig.FLAVOR}-release.json"
     private const val preferencesName = "gameplay_updates"
     private const val cachedInfoKey = "cached_info"
     private const val lastCheckKey = "last_check_at"
@@ -73,7 +73,7 @@ object UpdateChecker {
     )
 
     suspend fun checkForUpdate(context: Context): UpdateInfo? = withContext(Dispatchers.IO) {
-        val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences("${preferencesName}_${BuildConfig.FLAVOR}", Context.MODE_PRIVATE)
         val cached = preferences.getString(cachedInfoKey, null)?.let { cachedJson ->
             runCatching { json.decodeFromString<UpdateInfo>(cachedJson) }.getOrNull()
         }

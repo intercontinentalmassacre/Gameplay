@@ -19,6 +19,22 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BnlWineAndroidTest {
     @Test
+    fun compositorChildStaysAliveWithTheHostPreload() {
+        assumeTrue(BuildConfig.MODERN_ANDROID)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val native = File(context.applicationInfo.nativeLibraryDir)
+        val child = ProcessBuilder(native.resolve("libbnl_launcher.so").path, "--keep-alive").apply {
+            environment()["LD_PRELOAD"] = native.resolve("libbnl_gamescope.so").path
+        }.start()
+        try {
+            assertTrue("BNL placeholder exited at startup", !child.waitFor(1, TimeUnit.SECONDS))
+        } finally {
+            child.destroyForcibly()
+            assertTrue(child.waitFor(3, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun startsPackagedBox64OnTheLoader() {
         assumeTrue("Embedded Buran requires a modern build", BuildConfig.MODERN_ANDROID)
         val context = InstrumentationRegistry.getInstrumentation().targetContext

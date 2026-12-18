@@ -5,6 +5,14 @@ import org.junit.Test
 
 class SettingsSearchTest {
     @Test
+    fun installLocationRemainsSearchableByFolderAndStorage() {
+        for (query in listOf("папка", "карта памяти", "storage")) {
+            val matches = filterSettings(settingsSearchEntries, query) { "" }
+            assertEquals(true, matches.any { it.titleRes == app.gamenative.R.string.game_install_destination })
+        }
+    }
+
+    @Test
     fun `matches titles and keywords case insensitively`() {
         val entries = listOf(
             SettingsSearchEntry(SettingsCategory.RUNTIME, 1, listOf("wine", "proton")),

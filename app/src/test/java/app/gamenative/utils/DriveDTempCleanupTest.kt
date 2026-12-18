@@ -2,19 +2,27 @@ package app.gamenative.utils
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Test
 import java.io.File
 
 class DriveDTempCleanupTest {
 
-    private lateinit var downloadsDir: File
+    @get:Rule val tmp = TemporaryFolder()
+    private val downloadsDir get() = tmp.root
 
-    @Before
-    fun setUp() {
-        downloadsDir = File.createTempFile("downloads_test_", null)
-        downloadsDir.delete()
-        downloadsDir.mkdirs()
+    @Test
+    fun keepDocumentsUnknownExecutablesAndNestedContent() {
+        for ((i, name) in listOf("notes.txt", "setup.exe", "game.ini", "data.cab", "subfolder/save.dll").withIndex()) {
+            val dir = tmp.newFolder("abcdef123456789$i")
+            val file = dir.resolve(name)
+            file.parentFile!!.mkdirs()
+            file.writeText("keep")
+            dir.resolve("vc_redist.x64.exe").writeText("installer")
+        }
+        assertEquals(0, DriveDTempCleanup.sweep(downloadsDir))
+        assertTrue(downloadsDir.listFiles()!!.all { it.listFiles()!!.size == 2 })
     }
 
     @Test

@@ -145,6 +145,14 @@ enum class InterfaceSettingsSection {
     DOWNLOADS,
 }
 
+internal fun installDestinationIndex(dirs: List<File>, externalRoot: String?): Int {
+    if (externalRoot == null) return 0
+    val index = dirs.indexOfFirst { dir ->
+        dir.absolutePath == externalRoot || StorageUtils.publicInstallRoot(dir)?.absolutePath == externalRoot
+    }
+    return if (index < 0) -1 else index + 1
+}
+
 private data class BuiltInColorProfile(
     val style: PaletteStyle,
     val label: String,
@@ -931,7 +939,7 @@ fun SettingsGroupInterface(
         // Runs off the composition thread because synthesizing the USB candidate
         // may need mkdirs() on first plug-in.
         val externalStorageFallbackLabel = stringResource(R.string.storage_external)
-        val dirs by produceState(initialValue = emptyList<File>(), ctx) {
+        val volumes by produceState<List<File>?>(null, ctx) {
             value = withContext(Dispatchers.IO) {
                 StorageUtils.getAllExternalFilesDirs(ctx)
                     .filter { Environment.getExternalStorageState(it) == Environment.MEDIA_MOUNTED }
@@ -939,52 +947,46 @@ fun SettingsGroupInterface(
             }
         }
 
-        // Labels the user sees
-        val labels = remember(dirs) {
-            dirs.map { dir ->
-                sm?.getStorageVolume(dir)?.getDescription(ctx) ?: externalStorageFallbackLabel
+        val dirs = volumes.orEmpty()
+        val labels = remember(dirs, externalStorageFallbackLabel) {
+            val drives = dirs.map { sm?.getStorageVolume(it) }
+            val names = drives.map { it?.getDescription(ctx) ?: externalStorageFallbackLabel }
+            names.mapIndexed { index, name ->
+                if (names.count { it == name } == 1) name else "$name · ${drives[index]?.uuid ?: (index + 1)}"
             }
         }
-        var useExternalStorage by rememberSaveable { mutableStateOf(PrefManager.useExternalStorage) }
-        SettingsSwitch(
+        var externalRoot by remember {
+            mutableStateOf(PrefManager.externalStoragePath.takeIf { PrefManager.useExternalStorage })
+        }
+        var savingRoot by remember { mutableStateOf(false) }
+        val selected = installDestinationIndex(dirs, externalRoot)
+        SettingsListDropdown(
+            title = { Text(stringResource(R.string.game_install_destination)) },
+            items = listOf(stringResource(R.string.game_install_internal)) + labels,
+            value = selected,
+            fallbackDisplay = stringResource(if (volumes == null) R.string.container_storage_loading else R.string.game_install_unavailable),
+            enabled = volumes != null && !savingRoot && (dirs.isNotEmpty() || externalRoot != null),
+            onItemSelected = { index ->
+                val dir = dirs.getOrNull(index - 1)
+                if (index != selected && !savingRoot && (index == 0 || dir != null)) {
+                    savingRoot = true
+                    coroutineScope.launch {
+                        try {
+                            val root = withContext(Dispatchers.IO) { dir?.let(StorageUtils::preferredInstallRoot) }
+                            PrefManager.setGameInstallRoot(root)
+                            externalRoot = root
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            SnackbarManager.show(ctx.getString(R.string.game_install_destination_failed))
+                        } finally {
+                            savingRoot = false
+                        }
+                    }
+                }
+            },
             colors = settingsTileColorsAlt(),
-            enabled = dirs.isNotEmpty(),
-            title = { Text(text = stringResource(R.string.settings_interface_external_storage_title)) },
-            subtitle = {
-                if (dirs.isEmpty()) {
-                    Text(stringResource(R.string.settings_interface_no_external_storage))
-                }
-            },
-            state = useExternalStorage,
-            onCheckedChange = {
-                useExternalStorage = it
-                PrefManager.useExternalStorage = it
-                if (it && dirs.isNotEmpty()) {
-                    PrefManager.externalStoragePath = StorageUtils.preferredInstallRoot(dirs[0])
-                }
-            },
         )
-        if (useExternalStorage) {
-            // Currently selected item
-            var selectedIndex by rememberSaveable(dirs) {
-                mutableStateOf(
-                    dirs.indexOfFirst { dir ->
-                        dir.absolutePath == PrefManager.externalStoragePath ||
-                            StorageUtils.publicInstallRoot(dir)?.absolutePath == PrefManager.externalStoragePath
-                    }.takeIf { it >= 0 } ?: 0,
-                )
-            }
-            SettingsListDropdown(
-                title = { Text(text = stringResource(R.string.settings_interface_storage_volume_title)) },
-                items = labels,
-                value = selectedIndex,
-                onItemSelected = { idx ->
-                    selectedIndex = idx
-                    PrefManager.externalStoragePath = StorageUtils.preferredInstallRoot(dirs[idx])
-                },
-                colors = settingsTileColorsAlt(),
-            )
-        }
         // Steam download server selection
         SettingsMenuLink(
             colors = settingsTileColorsAlt(),

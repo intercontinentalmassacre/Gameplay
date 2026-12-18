@@ -1,5 +1,7 @@
 package app.gamenative.service
 
+import org.buran.runtime.files.deleteTreeNoFollow
+import app.gamenative.utils.StoreInstallPaths
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -153,7 +155,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlin.io.path.pathString
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -174,6 +178,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import app.gamenative.data.DownloadingAppInfo
 import app.gamenative.data.SteamUnlockedBranch
@@ -272,7 +277,11 @@ class SteamService : Service(), IChallengeUrlChanged {
     private val packagePicsQueue = SteamPicsQueue()
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    @Volatile
+    private var connectionJob: Job? = null
     private var reconnectJob: Job? = null
+    @Volatile
+    private var reconnectWakeup: CompletableDeferred<Unit>? = null
     private var offlineAchievementSyncJob: Job? = null
     private val pendingSyncAppIds: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val pendingSyncFileLock = Any()
@@ -335,6 +344,13 @@ class SteamService : Service(), IChallengeUrlChanged {
         var responseTimeout = 120.seconds
 
         private val PROTOCOL_TYPES = EnumSet.of(ProtocolTypes.WEB_SOCKET)
+        const val CONNECTION_TIMEOUT_MS = 15_000L
+        private const val DISCONNECT_CALLBACK_GRACE_MS = 1_000L
+        private const val ACTION_RECONNECT_FOR_LAUNCH = "app.gamenative.RECONNECT_STEAM_FOR_LAUNCH"
+
+        fun requestLaunchConnection(context: Context) {
+            context.startForegroundService(Intent(context, SteamService::class.java).setAction(ACTION_RECONNECT_FOR_LAUNCH))
+        }
 
         internal var instance: SteamService? = null
 
@@ -385,8 +401,10 @@ class SteamService : Service(), IChallengeUrlChanged {
         }
 
         /** Returns true if there is an incomplete download on disk (no complete marker). */
+        internal fun workshopPaused(appId: Int) = workshopPausedApps.contains(appId)
+
         fun hasPartialDownload(appId: Int): Boolean {
-            if (workshopPausedApps.contains(appId)) return true
+            if (workshopPaused(appId)) return true
 
             val downloadingApp = getDownloadingAppInfoOf(appId)
             if (downloadingApp != null) {
@@ -1151,11 +1169,9 @@ class SteamService : Service(), IChallengeUrlChanged {
             return firstExisting
         }
 
-        fun getAppDirPath(gameId: Int): String {
-            val info = getAppInfoOf(gameId)
+        fun getAppDirPath(gameId: Int): String = resolveAppDirPath(getAppInfoOf(gameId), getInstalledApp(gameId))
 
-            // For installed game, check whether it has customInstallPath and return it
-            val appInfo = getInstalledApp(gameId)
+        internal fun resolveAppDirPath(info: SteamApp?, appInfo: AppInfo?): String {
             if (appInfo != null && appInfo.isImported) {
                 return appInfo.customInstallPath
             }
@@ -1433,20 +1449,15 @@ class SteamService : Service(), IChallengeUrlChanged {
                     return@withContext false
                 }
                 val appDirPath = getAppDirPath(appId)
-                val appDir = File(appDirPath)
-
-                if (isInstallRootOrAbove(appDir)) {
-                    // no app info, or a folder name that points at the root: other games live here
-                    Timber.e("Refusing to delete $appDirPath for app $appId: it is an install root")
-                    false
-                } else {
-                    if (appDir.exists()) {
-                        MarkerUtils.removeMarker(appDirPath, Marker.DOWNLOAD_COMPLETE_MARKER)
+                val install = runCatching { StoreInstallPaths.checkedDirectory(appDirPath, allInstallPaths, allowNested = true) }
+                    .getOrElse {
+                        Timber.e(it, "Refusing to delete invalid installation for app %d", appId)
+                        return@withContext false
                     }
-
-                    File(appDirPath).deleteRecursively()
-                }
+                if (isInstallRootOrAbove(install)) return@withContext false
+                install.deleteTreeNoFollow()
             }
+            if (!result) return@withContext false
 
             // Remove from DB
             workshopPausedApps.remove(appId)
@@ -1985,7 +1996,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                         Timber.i("maxDecompress: $maxDecompress")
 
                         chunkStagingRedirectDir?.apply {
-                            deleteRecursively()
+                            deleteTreeNoFollow()
                             mkdirs()
                         }
 
@@ -2246,7 +2257,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                     // second call is a no-op if the inline path already removed the entry.
                     removeDownloadJob(appId)
                     GameDownloadQueue.finishDownload(GameSource.STEAM, appId.toString(), di)
-                    chunkStagingRedirectDir?.deleteRecursively()
+                    chunkStagingRedirectDir?.deleteTreeNoFollow()
                     if (throwable is kotlinx.coroutines.CancellationException) {
                         Timber.d(throwable, "Download canceled for app $appId")
                     }
@@ -2588,13 +2599,18 @@ class SteamService : Service(), IChallengeUrlChanged {
                                                     EOSType.WinUnknown,
                                                 )
 
-                                                val pendingRemoteOperations = steamCloud.signalAppLaunchIntent(
-                                                    appId = appId,
-                                                    clientId = clientId,
-                                                    machineName = SteamUtils.getMachineName(steamInstance),
-                                                    ignorePendingOperations = ignorePendingOperations,
-                                                    osType = EOSType.WinUnknown,
-                                                ).await()
+                                                val pendingRemoteOperations = withTimeoutOrNull(requestTimeout) {
+                                                    steamCloud.signalAppLaunchIntent(
+                                                        appId = appId,
+                                                        clientId = clientId,
+                                                        machineName = SteamUtils.getMachineName(steamInstance),
+                                                        ignorePendingOperations = ignorePendingOperations,
+                                                        osType = EOSType.WinUnknown,
+                                                    ).await()
+                                                } ?: run {
+                                                    Timber.w("Timed out checking pending Steam Cloud operations for app %d", appId)
+                                                    return@async PostSyncInfo(SyncResult.UnknownFail)
+                                                }
                                                 if (!isExpectedAccount()) return@async PostSyncInfo(SyncResult.UnknownFail)
 
                                                 if (pendingRemoteOperations.isNotEmpty() && !ignorePendingOperations) {
@@ -3736,7 +3752,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                 it.withProtocolTypes(PROTOCOL_TYPES)
                 it.withCellID(PrefManager.cellId)
                 it.withServerListProvider(FileServerListProvider(File(serverListPath)))
-                it.withConnectionTimeout(60000L)
+                it.withConnectionTimeout(CONNECTION_TIMEOUT_MS)
                 it.withHttpClient(
                     OkHttpClient.Builder()
                         .connectTimeout(10, TimeUnit.SECONDS)
@@ -3805,6 +3821,10 @@ class SteamService : Service(), IChallengeUrlChanged {
             }
 
             connectToSteam()
+        } else if (intent?.action == ACTION_RECONNECT_FOR_LAUNCH && !isConnected && !isStopping) {
+            // Wake a pending retry, or start one if the transport went quiet without a callback.
+            val wakeup = reconnectWakeup
+            if (wakeup != null) wakeup.complete(Unit) else connectToSteam()
         }
 
         return START_STICKY
@@ -3845,18 +3865,21 @@ class SteamService : Service(), IChallengeUrlChanged {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @Synchronized
     private fun connectToSteam() {
-        CoroutineScope(Dispatchers.Default).launch {
+        val client = steamClient ?: return
+        if (connectionJob?.isActive == true || client.isConnected) return
+        val attempt = scope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
             // this call errors out if run on the main thread
-            steamClient!!.connect()
+            client.connect()
 
-            delay(5000)
+            delay(CONNECTION_TIMEOUT_MS + DISCONNECT_CALLBACK_GRACE_MS)
 
-            if (!isConnected) {
+            if (steamClient === client && !isConnected) {
                 Timber.w("Failed to connect to Steam, marking endpoint bad and force disconnecting")
 
                 try {
-                    steamClient!!.servers.tryMark(steamClient!!.currentEndpoint, PROTOCOL_TYPES, ServerQuality.BAD)
+                    client.servers.tryMark(client.currentEndpoint, PROTOCOL_TYPES, ServerQuality.BAD)
                 } catch (e: NullPointerException) {
                     // I don't care
                 } catch (e: Exception) {
@@ -3864,14 +3887,25 @@ class SteamService : Service(), IChallengeUrlChanged {
                 }
 
                 try {
-                    steamClient!!.disconnect()
+                    client.disconnect()
                 } catch (e: NullPointerException) {
                     // I don't care
                 } catch (e: Exception) {
                     Timber.e(e, "There was an issue when disconnecting:")
                 }
+                // Some transports close without dispatching DisconnectedCallback.
+                // The normal callback cancels this attempt before this fallback runs.
+                delay(DISCONNECT_CALLBACK_GRACE_MS)
+                synchronized(this@SteamService) {
+                    if (connectionJob === coroutineContext[Job] && steamClient === client && !isConnected) {
+                        connectionJob = null
+                        scheduleReconnectOrStop()
+                    }
+                }
             }
         }
+        connectionJob = attempt
+        attempt.start()
     }
 
     private suspend fun stop() {
@@ -3913,6 +3947,8 @@ class SteamService : Service(), IChallengeUrlChanged {
         _unifiedFriends = null
 
         reconnectJob?.cancel()
+        reconnectWakeup = null
+        connectionJob?.cancel()
         offlineAchievementSyncJob?.cancel()
         offlineAchievementSyncJob = null
         pendingSyncAppIds.clear()
@@ -3944,6 +3980,7 @@ class SteamService : Service(), IChallengeUrlChanged {
         Timber.i("Connected to Steam")
 
         reconnectJob?.cancel()
+        reconnectWakeup = null
         retryAttempt = 0
         isConnected = true
 
@@ -3966,6 +4003,7 @@ class SteamService : Service(), IChallengeUrlChanged {
     private fun onDisconnected(callback: DisconnectedCallback) {
         Timber.i("Disconnected from Steam. User initiated: ${callback.isUserInitiated}")
 
+        connectionJob?.cancel()
         isConnected = false
         picsGetProductInfoJob?.cancel()
         picsChangesCheckerJob?.cancel()
@@ -3973,6 +4011,12 @@ class SteamService : Service(), IChallengeUrlChanged {
         offlineAchievementSyncJob?.cancel()
         offlineAchievementSyncJob = null
 
+        scheduleReconnectOrStop()
+    }
+
+    @Synchronized
+    private fun scheduleReconnectOrStop() {
+        if (reconnectWakeup != null) return
         if (!isStopping && retryAttempt < MAX_RETRY_ATTEMPTS) {
             retryAttempt++
             val backoffMs = (1000L * minOf(1 shl (retryAttempt - 1), 60)).coerceAtMost(60_000L)
@@ -3984,9 +4028,13 @@ class SteamService : Service(), IChallengeUrlChanged {
                 PluviaApp.events.emit(event)
             }
 
+            reconnectJob?.cancel()
+            val wakeup = CompletableDeferred<Unit>()
+            reconnectWakeup = wakeup
             reconnectJob = scope.launch {
-                delay(backoffMs)
-                if (isRunning && !isStopping) connectToSteam()
+                awaitSteamReconnect(backoffMs, wakeup)
+                if (reconnectWakeup === wakeup) reconnectWakeup = null
+                if (isRunning && !isStopping && !isConnected) connectToSteam()
             }
         } else {
             // only terminal when retries exhausted, not when user/system stopped the service
@@ -4022,6 +4070,7 @@ class SteamService : Service(), IChallengeUrlChanged {
             }
 
             EResult.OK -> {
+                scope.launch { app.gamenative.service.SaveUploadJob.schedule(applicationContext) }
                 // save the current cellid somewhere. if we lose our saved server list, we can use this when retrieving
                 // servers from the Steam Directory.
                 if (!PrefManager.cellIdManuallySet) {

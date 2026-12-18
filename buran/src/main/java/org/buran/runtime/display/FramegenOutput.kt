@@ -1,5 +1,6 @@
 package org.buran.runtime.display
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.PixelFormat
@@ -213,7 +214,7 @@ internal class FramegenOutput(
                 check(names.all { target.resolve(it).let { file -> file.isFile && file.length() > 0L } })
                 return target
             } finally {
-                staging.deleteRecursively()
+                staging.deleteTreeNoFollow()
             }
         }
     }

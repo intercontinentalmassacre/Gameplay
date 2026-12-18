@@ -603,6 +603,7 @@ internal object BoxRuntime {
             }
         }
         external?.let { env.putAll(it.environment) }
+        installation?.let { org.buran.runtime.dotnet.DotNetCoreDetector.applyDefaults(it, env) }
         if (dxvk) env.putAll(dxvkEnvironment)
         env.putAll(display.filterKeys { it.startsWith("SDL_") })
         display["BURAN_GAMEPAD_MODE"]?.takeIf { it == "generic" || it == "xinput" }?.let {

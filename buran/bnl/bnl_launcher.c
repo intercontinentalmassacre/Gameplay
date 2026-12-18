@@ -23,6 +23,8 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/wait.h>
+#include <sys/prctl.h>
+#include <signal.h>
 #include <unistd.h>
 
 #define BNL_TRACE_ENABLED (getenv("BNL_TRACE") != 0)
@@ -96,6 +98,14 @@ static void trace_state(int argc, char **argv, const char *session)
 }
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--keep-alive") == 0) {
+        pid_t parent = getppid();
+        if (parent == 1 || prctl(PR_SET_PDEATHSIG, SIGKILL) < 0 || getppid() != parent)
+            return 1;
+        for (;;)
+            pause();
+    }
+
     /* Xwayland resolves its patched keymap compiler relative to the session. */
     const char *session = getenv("BNL_SESSION");
     if (session && session[0])
@@ -108,6 +118,14 @@ int main(int argc, char **argv)
     const char *program = is_xkbcomp
         ? getenv("BNL_XKBCOMP_BIN")
         : getenv("BNL_XWAYLAND_BIN");
+    if (!is_xkbcomp && session && argc > 1 && argv[1][0] == ':') {
+        int fd = open("display", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) return 127;
+        size_t length = strlen(argv[1]);
+        ssize_t written = write(fd, argv[1], length);
+        close(fd);
+        if (written != (ssize_t)length) return 127;
+    }
     if (!loader || !libraries || !program || !program[0])
         return 127;
 
@@ -117,7 +135,7 @@ int main(int argc, char **argv)
      * file; the shim's execl override keeps the bionic shell out of the way.
      */
     const char *preload = getenv("BNL_LAUNCH_PRELOAD");
-    if (!is_xkbcomp && BNL_TRACE_ENABLED && getenv("BNL_XWAYLAND_PRELOAD") && preload && preload[0]) {
+    if (!is_xkbcomp && getenv("BNL_XWAYLAND_PRELOAD") && preload && preload[0]) {
         setenv("LD_PRELOAD", preload, 1);
         /* Only Xwayland is traced without path rewriting; Gamescope needs it. */
         setenv("BNL_TRACE_ONLY", "1", 1);
@@ -125,7 +143,7 @@ int main(int argc, char **argv)
         unsetenv("LD_PRELOAD");
     }
 
-    char **arguments = calloc((size_t) argc + 8, sizeof(char *));
+    char **arguments = calloc((size_t) argc + 12, sizeof(char *));
     if (!arguments)
         return 127;
     int index = 0;
@@ -141,9 +159,22 @@ int main(int argc, char **argv)
         arguments[index++] = argv[next];
     }
     if (!is_xkbcomp) {
+        /* On KGSL, Mesa can retry EGL without a DRM render node. Keep
+         * that Gallium path on Zink: Xwayland rejects llvmpipe for glamor. */
+        if (setenv("GALLIUM_DRIVER", "zink", 1) != 0)
+            return 127;
         const char *xkbdir = getenv("BNL_XWAYLAND_XKBDIR");
         arguments[index++] = "-nolock";
-        arguments[index++] = "-ac";
+        /* Wine's Android SysV shim and Xwayland do not share segment IDs. */
+        arguments[index++] = "-extension";
+        arguments[index++] = "MIT-SHM";
+        char *authority = getenv("XAUTHORITY");
+        if (authority && authority[0]) {
+            arguments[index++] = "-auth";
+            arguments[index++] = authority;
+        } else {
+            arguments[index++] = "-ac";
+        }
         if (xkbdir && xkbdir[0]) {
             arguments[index++] = "-xkbdir";
             arguments[index++] = (char *) xkbdir;

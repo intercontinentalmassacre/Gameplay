@@ -2,6 +2,7 @@ package com.winlator.xenvironment.components;
 
 import com.winlator.core.envvars.EnvVars;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -13,10 +14,12 @@ public final class EnvRedactor {
     private static final String[] SENSITIVE_KEY_PARTS = {
         "TOKEN", "PASSWORD", "SECRET", "AUTH", "COOKIE", "SESSION", "KEY",
         "STEAMID", "STEAMUSER", "REFRESH", "EPICOVT", "ENTITLEMENT",
+        "STEAMHOST_ACCOUNT", "STEAMHOST_GAME_CMD", "TICKET",
     };
 
     private static final String SENSITIVE_KEY_PATTERN =
-            "[A-Z0-9_]*(?:TOKEN|PASSWORD|SECRET|AUTH|COOKIE|SESSION|KEY|STEAMID|STEAMUSER|REFRESH|EPICOVT|ENTITLEMENT)[A-Z0-9_]*";
+            "[A-Z0-9_]*(?:" + String.join("|", SENSITIVE_KEY_PARTS) + ")[A-Z0-9_]*";
+    private static final Pattern CALLBACK_CODE = Pattern.compile("(?i)([?&#]code=)[^&#\\s]+");
     private static final Pattern ASSIGNMENT_PATTERN = Pattern.compile(
             "(?i)(\\b" + SENSITIVE_KEY_PATTERN + "\\s*=\\s*)(\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;&]+)"
     );
@@ -27,14 +30,14 @@ public final class EnvRedactor {
             "(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+"
     );
     private static final Pattern JSON_VALUE_PATTERN = Pattern.compile(
-            "(?i)(\"(?:access[_-]?token|refresh[_-]?token|auth[_-]?code|exchange[_-]?code|id[_-]?token|client[_-]?secret|code|password|token)\\s*\"\\s*:\\s*\")([^\"\\\\]|\\\\.)*"
+            "(?i)(\"(?:access[_-]?token|refresh[_-]?token|auth[_-]?code|exchange[_-]?code|id[_-]?token|client[_-]?secret|code|password|token|ticket|sessionId|rememberMeTicket|scAuthToken)\\s*\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*+"
     );
 
     private EnvRedactor() {}
 
     public static boolean isSensitiveKey(String key) {
         if (key == null) return false;
-        String upper = key.toUpperCase();
+        String upper = key.toUpperCase(Locale.ROOT);
         for (String part : SENSITIVE_KEY_PARTS) {
             if (upper.contains(part)) return true;
         }
@@ -81,7 +84,8 @@ public final class EnvRedactor {
      */
     public static String redactText(String text) {
         if (text == null) return "null";
-        String redacted = replaceValue(BEARER_PATTERN, text);
+        String redacted = replaceValue(CALLBACK_CODE, text);
+        redacted = replaceValue(BEARER_PATTERN, redacted);
         redacted = replaceValue(JSON_VALUE_PATTERN, redacted);
         redacted = replaceValue(ASSIGNMENT_PATTERN, redacted);
         return replaceValue(ARGUMENT_PATTERN, redacted);

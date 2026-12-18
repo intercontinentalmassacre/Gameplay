@@ -97,7 +97,7 @@ object GOGConstants {
 
     /**
      * Builds a full Galaxy OAuth login URL with a fresh state parameter for CSRF protection.
-     * @return Pair of (full auth URL, state) – store state and validate it on redirect.
+     * @return Pair of (full auth URL, state) â€“ store state and validate it on redirect.
      */
     fun LoginUrlWithState(): Pair<String, String> {
         val state = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -144,7 +144,7 @@ object GOGConstants {
 
     fun getGameInstallPath(gameTitle: String): String {
         // Sanitize game title for filesystem
-        val sanitizedTitle = gameTitle.replace(Regex("[^a-zA-Z0-9 ]"), "").trim()
+        val sanitizedTitle = app.gamenative.utils.StoreInstallPaths.folderName(gameTitle, Regex("[^a-zA-Z0-9 ]"))
         return Paths.get(defaultGOGGamesPath, sanitizedTitle).toString()
     }
 }

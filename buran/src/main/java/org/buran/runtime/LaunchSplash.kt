@@ -9,6 +9,8 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -78,6 +80,9 @@ internal class LaunchSplash(context: Context, gameTitle: String?) : FrameLayout(
         })
         visibility = View.GONE
     }
+
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon =
+        PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
 
     /** Shows a busy stage message, fading the line in when it changes. */
     fun stage(text: String) {

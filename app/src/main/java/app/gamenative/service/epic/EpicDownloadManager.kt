@@ -1,5 +1,6 @@
 package app.gamenative.service.epic
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.util.Log
 import app.gamenative.PrefManager
@@ -261,8 +262,14 @@ class EpicDownloadManager @Inject constructor(
                 return@withContext downloadResult
             }
 
-            chunkCacheDir.deleteRecursively()
+            chunkCacheDir.deleteTreeNoFollow()
 
+            manifest.meta?.let { meta ->
+                EpicInstallState.write(installPath, EpicInstallState(
+                    buildVersion = meta.buildVersion, language = containerLanguage,
+                    launchExe = meta.launchExe, launchCommand = meta.launchCommand,
+                ))
+            }
             // Log final directory structure
             Timber.tag("Epic").i("Download completed successfully for ${game.title}")
             logDirectoryStructure(installDir)
@@ -405,7 +412,7 @@ class EpicDownloadManager @Inject constructor(
             )
             if (dlcDownloadResult.isFailure) return@withContext dlcDownloadResult
 
-            chunkCacheDir.deleteRecursively()
+            chunkCacheDir.deleteTreeNoFollow()
 
             // Update database
             try {
@@ -474,7 +481,7 @@ class EpicDownloadManager @Inject constructor(
                 }.awaitAll()
 
                 results.firstOrNull { it.isFailure }?.let { failure ->
-                    chunkCacheDir.deleteRecursively()
+                    chunkCacheDir.deleteTreeNoFollow()
                     return@withContext Result.failure(
                         failure.exceptionOrNull() ?: Exception("Chunk download failed"),
                     )
@@ -490,14 +497,14 @@ class EpicDownloadManager @Inject constructor(
                 }.awaitAll()
 
                 results.firstOrNull { it.isFailure }?.let { failure ->
-                    chunkCacheDir.deleteRecursively()
+                    chunkCacheDir.deleteTreeNoFollow()
                     return@withContext Result.failure(
                         failure.exceptionOrNull() ?: Exception("File assembly failed"),
                     )
                 }
             }
 
-            chunkCacheDir.deleteRecursively()
+            chunkCacheDir.deleteTreeNoFollow()
             Timber.tag("Epic").i("downloadOverlay completed: $installPath")
             Result.success(Unit)
         } catch (e: Exception) {

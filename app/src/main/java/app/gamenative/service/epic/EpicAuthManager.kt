@@ -216,6 +216,26 @@ object EpicAuthManager {
      * This should be called immediately before launching a game that requires online authentication
      *
      */
+    class EpicGameClientToken(val accessToken: String, val accountId: String, val displayName: String)
+
+    suspend fun gameClientToken(
+        context: Context,
+        clientId: String,
+        clientSecret: String,
+        deploymentId: String,
+    ): Result<EpicGameClientToken> {
+        val credentials = getStoredCredentials(context).getOrElse { return Result.failure(it) }
+        val code = EpicAuthClient.getGameExchangeToken(credentials.accessToken).getOrElse { return Result.failure(it) }
+        return EpicAuthClient.redeemForGameClient(code, clientId, clientSecret, deploymentId).map { (token, accountId) ->
+            EpicGameClientToken(token, accountId, credentials.displayName)
+        }
+    }
+
+    /**
+     * Get game launch token for authenticating with Epic Games Services
+     * This should be called immediately before launching a game that requires online authentication
+     *
+     */
     suspend fun getGameLaunchToken(
         context: Context,
         namespace: String? = null,
@@ -321,7 +341,9 @@ object EpicAuthManager {
         Timber.d("Credentials saved to ${file.absolutePath}")
     }
 
-    private fun loadCredentials(context: Context): EpicCredentials? {
+    internal fun storedAccountId(context: Context): String? = loadCredentials(context)?.accountId
+
+    internal fun loadCredentials(context: Context): EpicCredentials? {
         return try {
             val file = File(getCredentialsFilePath(context))
             if (!file.exists()) {

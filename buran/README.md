@@ -53,6 +53,27 @@ If `buran/.runtime` exists, Gradle uses it and validates the required nonempty f
 
 The Windows helpers come from Buran's desktop-exit probe and are distributed with their source. To regenerate them, set `LLVM_BIN` to the NDK LLVM bin directory and run `bash buran/native/windows/build-desktop-exit.sh` from the project root. See [NOTICE](NOTICE) for runtime provenance.
 
+## Verifying a launch fix
+
+If a device-side change makes a game work, put that change in the build or the
+normal launcher before counting the fix as verified. Test the resulting APK
+through **Play** on the game card with a prefix the launcher prepared. Record the
+last screen reached. For a menu regression, verify the menu responds to input.
+When testing Steam integration, also verify that the game sees the signed-in client.
+
+Thor launch regressions reproduced through the Steam game card:
+
+- Audiosurf (12900): the packaged Gamescope fix addresses partial frames from
+  reused shared-memory buffers. The player log confirms Steam login and ownership.
+  The subsequent white loading screen is a separate crash in the game's
+  `Awesomium.dll` at RVA `0x476a04` while the news URL is displayed. The
+  same crash reproduces with the shared fonts visible to Fontconfig.
+- Castle of Illusion (227600): after the signed-in client services the game's
+  `SteamClient012` requests, DXVK reports a `vkQueuePresentKHR` access violation
+  during the windowed-to-fullscreen resize. Setting Mesa's presentation mode to
+  FIFO did not fix the crash on Thor. Disabling Wine Desktop instead produced
+  a null read at `0x004a2df2` in the game before it created a swapchain.
+
 ## Private Android Steam test payload
 
 Set `GAMEPLAY_ANDROID_STEAM_RUNTIME` to the absolute path of a locally supplied `steam-androidarm64-20260709.tzst` archive and place `lsteamclient-arm64ec-proton10.tzst` next to it. The build verifies both SHA-256 checksums and includes five Android client libraries and three Proton 10 ARM64EC bridge binaries in the debug assets. Keep both archives outside Git. A `tar` with Zstandard decompression support is required. This payload is specific to Android Bionic and its matching Proton 10 guest.

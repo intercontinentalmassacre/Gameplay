@@ -1,5 +1,6 @@
 package org.buran.runtime.display
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.os.SystemClock
 import android.system.Os
@@ -13,7 +14,7 @@ internal class GamescopeX11 private constructor(
 ) : AutoCloseable {
     val sessionDirectory: File get() = session
     val guestSession = "/tmp/${session.name}"
-    private val authority = session.resolve("Xauthority")
+    val authority = session.resolve("Xauthority")
     private val number = Regex(":[0-9]{1,5}")
 
     val guestEnvironment = mapOf(
@@ -21,17 +22,17 @@ internal class GamescopeX11 private constructor(
         "XAUTHORITY" to "$guestSession/Xauthority"
     )
 
-    fun watchGameWindow(socket: String, executable: String, desktop: Boolean): GamescopeGameWindow =
-        GamescopeGameWindow.open(File(socket), cookie, executable, desktop)
+    fun watchGameWindow(socket: String, identity: GameWindowIdentity, desktop: Boolean): GamescopeGameWindow =
+        GamescopeGameWindow.open(File(socket), cookie, identity, desktop)
 
-    fun watchPresentFrames(socket: String, executable: String, desktop: Boolean): GamescopePresentFrames? =
-        GamescopePresentFrames.open(File(socket), cookie, executable, desktop)
+    fun watchPresentFrames(socket: String, identity: GameWindowIdentity, desktop: Boolean): GamescopePresentFrames? =
+        GamescopePresentFrames.open(File(socket), cookie, identity, desktop)
 
     fun setFpsLimit(socket: String, fps: Int) {
         X11Requests.open(File(socket), cookie).use { it.setRootCardinal("GAMESCOPE_FPS_LIMIT", fps) }
     }
 
-    fun awaitX11(process: Process, wineDrawsDesktopFrames: Boolean): Map<String, String> {
+    fun awaitX11(process: Process, wineDrawsDesktopFrames: Boolean, nativeLoader: Boolean): Map<String, String> {
         val deadline = SystemClock.elapsedRealtime() + 30_000L
         var previousError: Exception? = null
         while (SystemClock.elapsedRealtime() < deadline) {
@@ -40,16 +41,21 @@ internal class GamescopeX11 private constructor(
             if (display != null && number.matches(display)) {
                 val socket = sharedTmp.resolve(".X11-unix/X${display.drop(1)}")
                 try {
-                    X11Requests.open(socket, cookie).use { connection ->
+                    return X11Requests.open(socket, cookie).use { connection ->
                         val manager = requireWindowManager(connection)
                         if (wineDrawsDesktopFrames) enableWineDesktopFrames(connection, manager)
+                        buildMap {
+                            put("DISPLAY", display)
+                            put("XAUTHORITY", authority.path)
+                            put("TMPDIR", sharedTmp.path)
+                            put("BURAN_X11_SOCKET", socket.path)
+                            if (nativeLoader) {
+                                // Android Proton can disable rendering to another process's window by default.
+                                if (connection.queryExtension("Composite") != null) put("WINE_DISABLE_VULKAN_OPWR", "0")
+                                if (connection.queryExtension("DRI3") == null) put("MESA_VK_WSI_DEBUG", "sw")
+                            }
+                        }
                     }
-                    return mapOf(
-                        "DISPLAY" to display,
-                        "XAUTHORITY" to authority.path,
-                        "TMPDIR" to sharedTmp.path,
-                        "BURAN_X11_SOCKET" to socket.path
-                    )
                 } catch (error: Exception) {
                     previousError = error
                 }
@@ -79,8 +85,9 @@ internal class GamescopeX11 private constructor(
             ?.let { String(it.array(), 32, it.getInt(16), Charsets.UTF_8) }
 
         val name = managerName(nameAtom, utf8Atom) ?: managerName(39, 31) // WM_NAME, STRING
-        check(name != null) { "Gamescope ещё не опубликовал имя оконного менеджера X11" }
-        if (name != "steamcompmgr") return
+        // The native build can publish its supporting window without either text property.
+        // The self-reference checked by requireWindowManager already establishes readiness.
+        if (name != null && name != "steamcompmgr") return
 
         // Proton disables Windows captions and borders when it detects "steamcompmgr".
         // Change the advertised name only on this private virtual-desktop display.
@@ -90,19 +97,24 @@ internal class GamescopeX11 private constructor(
     }
 
     override fun close() {
-        session.deleteRecursively()
+        session.deleteTreeNoFollow()
     }
 
     companion object {
+        fun createSession(sharedTmp: File, session: File): GamescopeX11 {
+            val cookie = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            return GamescopeX11(sharedTmp, session, cookie).also {
+                X11Connection.writeAuthority(it.authority, cookie)
+                Os.chmod(it.authority.path, 0b110000000)
+            }
+        }
+
         fun prepare(context: Context, sharedPixmaps: Boolean = false): GamescopeX11 {
             val sharedTmp = X11Connection.sharedTmp(context)
             check(sharedTmp.isDirectory || sharedTmp.mkdirs()) { "Не удалось подготовить каталог X11" }
             val session = java.nio.file.Files.createTempDirectory(sharedTmp.toPath(), "buran-gamescope-").toFile()
-            val cookie = ByteArray(16).also { SecureRandom().nextBytes(it) }
-            val result = GamescopeX11(sharedTmp, session, cookie)
             try {
-                X11Connection.writeAuthority(result.authority, cookie)
-                Os.chmod(result.authority.path, 0b110000000)
+                val result = createSession(sharedTmp, session)
                 val launcher = session.resolve("Xwayland")
                 val shmOption = if (sharedPixmaps) "" else " -extension MIT-SHM"
                 launcher.writeText(
@@ -114,7 +126,7 @@ internal class GamescopeX11 private constructor(
                 Os.chmod(launcher.path, 0b111000000)
                 return result
             } catch (error: Exception) {
-                result.close()
+                session.deleteTreeNoFollow()
                 throw error
             }
         }

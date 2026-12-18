@@ -376,6 +376,18 @@ class EpicManager @Inject constructor(
         return getInstalledExe(appId)
     }
 
+    suspend fun backfillLaunchRecord(context: Context, appId: Int, language: String) {
+        val game = getGameById(appId) ?: return
+        if (!game.isInstalled || game.installPath.isBlank() || !File(game.installPath).isDirectory) return
+        val existing = EpicInstallState.read(game.installPath)
+        if (existing?.launchExe != null) return
+        val data = fetchManifestFromEpic(context, game.namespace, game.catalogId, game.appName).getOrNull() ?: return
+        val meta = runCatching { app.gamenative.service.epic.manifest.EpicManifest.readAll(data.manifestBytes).meta }
+            .getOrNull() ?: return
+        val state = (existing ?: EpicInstallState("", language)).copy(launchExe = meta.launchExe, launchCommand = meta.launchCommand)
+        if (state.launchExecutable(File(game.installPath)) != null) EpicInstallState.write(game.installPath, state)
+    }
+
     suspend fun getInstalledExe(appId: Int): String {
         // Strip EPIC_ prefix to get the raw Epic app name
         val game = getGameById(appId)
@@ -384,14 +396,14 @@ class EpicManager @Inject constructor(
             return ""
         }
 
-        // For now, return the install path - actual executable detection would require
-        // parsing the game's launch manifest or config files
-        // Most Epic games have a .exe in the root or Binaries folder
+        // Existing installs can predate our local manifest record.
         val installDir = File(game.installPath)
         if (!installDir.exists()) {
             Timber.tag("Epic").e("Install directory does not exist: ${game.installPath}")
             return ""
         }
+
+        EpicInstallState.read(game.installPath)?.launchExecutable(installDir)?.let { return it }
 
         // Try to find the main executable
         // Common patterns: Game.exe, GameName.exe, or in Binaries/Win64/
@@ -678,6 +690,8 @@ class EpicManager @Inject constructor(
     /**
      * Get a single game by ID
      */
+    suspend fun getInstalledGames() = epicGameDao.getInstalledGames()
+
     suspend fun getGameById(appId: Int): EpicGame? {
         return withContext(Dispatchers.IO) {
             try {
@@ -1036,6 +1050,30 @@ class EpicManager @Inject constructor(
         } catch (e: Exception) {
             Timber.tag("Epic").e(e, "Exception fetching deployment id for $appName")
             null
+        }
+    }
+
+    suspend fun pendingEulas(context: Context, game: EpicGame, locale: String): List<EpicEula> = withContext(Dispatchers.IO) {
+        try {
+            val credentials = EpicAuthManager.getStoredCredentials(context).getOrNull() ?: return@withContext emptyList()
+            val cacheDir = File(context.filesDir, "epic/eula_ids").also { it.mkdirs() }
+            val cacheFile = File(cacheDir, "${game.appName.sanitizeForFilename()}.txt")
+            val cached = cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() < DEPLOYMENT_ID_CACHE_TTL_MS
+            val keys = if (cached) {
+                cacheFile.readText()
+            } else {
+                val item = fetchCatalogItem(game.namespace, game.catalogId, credentials.accessToken) ?: return@withContext emptyList()
+                val ids = item.optJSONArray("eulaIds")
+                (0 until (ids?.length() ?: 0)).joinToString(",") { ids!!.optString(it) }.also { cacheFile.writeText(it) }
+            }
+            Regex("\\w+").findAll(keys).map { it.value }.distinct().toList().mapNotNull { key ->
+                EpicAuthClient.pendingEula(credentials.accessToken, credentials.accountId, key, locale)
+                    .onFailure { Timber.tag("Epic").w("Could not read agreement $key for ${game.appName}: ${it.message}") }
+                    .getOrNull()
+            }
+        } catch (e: Exception) {
+            Timber.tag("Epic").e(e, "Exception reading agreements for ${game.appName}")
+            emptyList()
         }
     }
 

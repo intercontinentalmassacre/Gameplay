@@ -54,7 +54,7 @@ object EpicConstants {
 
     /**
      * Maps container language name to Epic manifest install tags to include (in addition to required files).
-     * Uses the same container language values as GOG. Returns empty list for unknown → required-only is always used as fallback.
+     * Uses the same container language values as GOG. Returns empty list for unknown â†’ required-only is always used as fallback.
      */
     fun containerLanguageToEpicInstallTags(containerLanguage: String): List<String> =
         CONTAINER_LANGUAGE_TO_EPIC_INSTALL_TAGS[containerLanguage.lowercase()]
@@ -71,6 +71,13 @@ object EpicConstants {
     // Redirect URI for OAuth callback - using Epic's standard redirect endpoint
     const val EPIC_REDIRECT_URI = "https://www.epicgames.com/id/api/redirect"
 
+    // Shown when a sign-in waits on new terms
+    const val EPIC_EULA_URL = "https://legal.epicgames.com/store/eula"
+    const val EPIC_PRIVACY_POLICY_URL = "https://legal.epicgames.com/privacy-policy"
+    const val EPIC_ACCOUNT_URL = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Faccount%2Fpersonal"
+
+    const val EOS_HOST = "api.epicgames.dev"
+    const val EULA_HOST = "eulatracking-public-service-prod06.ol.epicgames.com"
     const val ECOMMERCE_HOST = "ecommerceintegration-public-service-ecomprod02.ol.epicgames.com"
     const val OAUTH_HOST = "account-public-service-prod03.ol.epicgames.com"
     const val USER_AGENT = "UELauncher/11.0.1-14907503+++Portal+Release-Live Windows/10.0.19041.1.256.64bit"
@@ -84,7 +91,7 @@ object EpicConstants {
 
     /**
      * Builds a full OAuth login URL with a fresh state parameter for CSRF protection.
-     * @return Pair of (full auth URL, state) – store state and validate it on redirect.
+     * @return Pair of (full auth URL, state) â€“ store state and validate it on redirect.
      */
     fun LoginUrlWithState(): Pair<String, String> {
         val state = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -148,7 +155,7 @@ object EpicConstants {
      */
     fun getGameInstallPath(context: android.content.Context, gameTitle: String): String {
         // Sanitize game title for filesystem
-        val sanitizedTitle = gameTitle.replace(Regex("[^a-zA-Z0-9 \\-_]"), "").trim()
+        val sanitizedTitle = app.gamenative.utils.StoreInstallPaths.folderName(gameTitle, Regex("[^a-zA-Z0-9 \\-_]"))
         return Paths.get(defaultEpicGamesPath(context), sanitizedTitle).toString()
     }
 

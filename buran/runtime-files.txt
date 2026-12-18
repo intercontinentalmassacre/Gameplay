@@ -37,6 +37,7 @@ jniLibs/arm64-v8a/libburan_vulkan_bridge.so
 jniLibs/arm64-v8a/libdroiddeckwayland.so
 jniLibs/arm64-v8a/libffi.so
 jniLibs/arm64-v8a/libwayland-server.so
+jniLibs/arm64-v8a/libbnl_gamescope.so
 jniLibs/arm64-v8a/libbnl_ld.so
 jniLibs/arm64-v8a/libbnl_libc.so
 jniLibs/arm64-v8a/libbnl_bionic_child.so
@@ -121,7 +122,6 @@ jniLibs/arm64-v8a/libburan_wine_winevulkan.so
 jniLibs/arm64-v8a/libburan_wine_winex11.so
 jniLibs/arm64-v8a/libburan_wine_winspool.so
 jniLibs/arm64-v8a/libburan_wine_ws2_32.so
-jniLibs/arm64-v8a/libburan_winepaths.so
 jniLibs/arm64-v8a/libburan_wineserver.so
 jniLibs/arm64-v8a/libburan_xkbcomp.so
 jniLibs/arm64-v8a/libburan_xvfb.so

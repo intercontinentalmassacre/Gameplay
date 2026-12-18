@@ -35,6 +35,8 @@ object EpicGameLauncher {
     ): Result<List<String>> {
         return try {
             val params = mutableListOf<String>()
+            val manifestArgs = EpicInstallState.read(game.installPath)?.launchCommand.orEmpty()
+            if (manifestArgs.isNotBlank()) params.addAll(tokenizeArgs(manifestArgs))
 
             // Offline launch if offline (either via the container settings or the device)
             if (offline) {

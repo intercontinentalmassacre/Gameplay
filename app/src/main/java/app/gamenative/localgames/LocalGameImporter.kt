@@ -1,5 +1,6 @@
 package app.gamenative.localgames
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.net.Uri
 import android.os.Process
@@ -165,6 +166,6 @@ object LocalGameImporter {
 
     /** Only deletes a directory created by [createDestinationFolder] for this import attempt. */
     private fun cleanupDestination(destination: File) {
-        runCatching { destination.deleteRecursively() }
+        runCatching { destination.deleteTreeNoFollow() }
     }
 }

@@ -1,5 +1,7 @@
 package app.gamenative.ui.screen.library.appscreen
 
+import app.gamenative.ui.model.SteamCardViewModel
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -1310,8 +1312,8 @@ abstract class BaseAppScreen {
         onPlayWithDiagnostics: () -> Unit,
         onControllerLayouts: () -> Unit,
         exportFrontendLauncher: ActivityResultLauncher<String>,
+        isInstalled: Boolean,
     ): List<AppMenuOption> {
-        val isInstalled = isInstalled(context, libraryItem)
         val menuOptions = mutableListOf<AppMenuOption>()
 
         // Always available: Edit Container
@@ -1404,12 +1406,14 @@ abstract class BaseAppScreen {
         }
         val displayInfo = displayInfoBase.copy(hltbStats = hltbStats)
 
-        // Use composable state for values that change over time
+        // The Steam checks hit Room and the filesystem. Use the library snapshot until they finish.
+        val steam = libraryItem.gameSource == GameSource.STEAM
+        val steamModel = if (steam) androidx.hilt.navigation.compose.hiltViewModel<SteamCardViewModel>() else null
         var isInstalledState by remember(libraryItem.appId) {
-            mutableStateOf(isInstalled(context, libraryItem))
+            mutableStateOf(if (steam) libraryItem.isInstalled else isInstalled(context, libraryItem))
         }
         var isValidToDownloadState by remember(libraryItem.appId) {
-            mutableStateOf(isValidToDownload(context, libraryItem))
+            mutableStateOf(if (steam) false else isValidToDownload(context, libraryItem))
         }
         var isDownloadingState by remember(libraryItem.appId) {
             mutableStateOf(isDownloading(context, libraryItem))
@@ -1423,10 +1427,10 @@ abstract class BaseAppScreen {
 
         // Calculate hasPartialDownload state
         var hasPartialDownloadState by remember(libraryItem.appId) {
-            mutableStateOf(hasPartialDownload(context, libraryItem))
+            mutableStateOf(if (steam) false else hasPartialDownload(context, libraryItem))
         }
         var hasLeftoverInstallState by remember(libraryItem.appId) {
-            mutableStateOf(hasLeftoverInstall(context, libraryItem))
+            mutableStateOf(if (steam) false else hasLeftoverInstall(context, libraryItem))
         }
         var achievementsState by remember(libraryItem.appId) {
             mutableStateOf<List<Achievement>?>(null)
@@ -1450,18 +1454,21 @@ abstract class BaseAppScreen {
         // by an effect keyed on them — this always counts as a distinct key.
         var stateRefreshGeneration by remember(libraryItem.appId) { mutableIntStateOf(0) }
 
-        suspend fun performStateRefresh(includeUpdatePending: Boolean) {
-            isInstalledState = isInstalled(context, libraryItem)
-            isValidToDownloadState = isValidToDownload(context, libraryItem)
-            val currentlyDownloading = isDownloading(context, libraryItem)
-            isDownloadingState = currentlyDownloading
+        val refreshLock = remember(appId) { kotlinx.coroutines.sync.Mutex() }
+        suspend fun performStateRefresh(includeUpdatePending: Boolean) = refreshLock.withLock {
+            val flags = steamModel?.flags(context, libraryItem.gameId) ?: SteamCardViewModel.InstallFlags(
+                isInstalled(context, libraryItem), isValidToDownload(context, libraryItem),
+                hasPartialDownload(context, libraryItem), hasLeftoverInstall(context, libraryItem),
+            )
+            isInstalledState = flags.installed
+            isValidToDownloadState = flags.downloadable
+            hasPartialDownloadState = flags.partial
+            hasLeftoverInstallState = flags.leftover
+            isDownloadingState = isDownloading(context, libraryItem)
             downloadProgressState = getDownloadProgress(context, libraryItem)
-            hasPartialDownloadState = hasPartialDownload(context, libraryItem)
-            hasLeftoverInstallState = hasLeftoverInstall(context, libraryItem)
-            if (includeUpdatePending) {
-                isUpdatePendingState = isUpdatePendingSuspend(context, libraryItem)
-            }
+            if (includeUpdatePending) isUpdatePendingState = isUpdatePendingSuspend(context, libraryItem)
             stateRefreshGeneration++
+            Unit
         }
 
         fun requestStateRefresh(includeUpdatePending: Boolean) {
@@ -1480,8 +1487,12 @@ abstract class BaseAppScreen {
         // Keyed on stateRefreshGeneration: getAndroidPackageName() reads the APK off disk, which
         // is null until the download finishes, so the effect needs to re-run once that changes
         // rather than being stuck with the null result from the initial composition.
-        DisposableEffect(libraryItem.appId, stateRefreshGeneration) {
-            val androidPackageName = getAndroidPackageName(context, libraryItem)
+        val androidPackageName by key(appId) {
+            produceState<String?>(null, stateRefreshGeneration) {
+                value = withContext(Dispatchers.IO) { getAndroidPackageName(context, libraryItem) }
+            }
+        }
+        DisposableEffect(libraryItem.appId, androidPackageName) {
             if (androidPackageName == null) {
                 onDispose { }
             } else {
@@ -1865,7 +1876,7 @@ abstract class BaseAppScreen {
                 onInstall = {},
             )
         }
-        val optionsMenu = getOptionsMenu(context, libraryItem, displayInfo, onEditContainer, onBack, onClickPlay, onTestGraphics, onPlayWithDiagnostics, { openControllerLayouts = true }, exportFrontendLauncher).let { options ->
+        val optionsMenu = getOptionsMenu(context, libraryItem, displayInfo, onEditContainer, onBack, onClickPlay, onTestGraphics, onPlayWithDiagnostics, { openControllerLayouts = true }, exportFrontendLauncher, isInstalledState).let { options ->
             if (wifiFolder == null) options else options + AppMenuOption(AppOptionMenuType.UpdateOverWifi) { openWifiUpdate = true }
         }
 

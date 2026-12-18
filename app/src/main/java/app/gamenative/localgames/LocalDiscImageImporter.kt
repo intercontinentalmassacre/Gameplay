@@ -1,5 +1,6 @@
 package app.gamenative.localgames
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.net.Uri
 import app.gamenative.PrefManager
@@ -53,10 +54,10 @@ object LocalDiscImageImporter {
         try {
             LocalInstallerImporter.copySource(context, sourceUri, isoFile)
         } catch (error: CancellationException) {
-            destinationFolder.deleteRecursively()
+            destinationFolder.deleteTreeNoFollow()
             throw error
         } catch (error: Exception) {
-            destinationFolder.deleteRecursively()
+            destinationFolder.deleteTreeNoFollow()
             return@withContext LocalInstallerImporter.ImportResult.Failed(
                 "Gameplay could not copy the disc image",
                 error,
@@ -66,10 +67,10 @@ object LocalDiscImageImporter {
         try {
             extractIso9660(isoFile, destinationFolder)
         } catch (error: CancellationException) {
-            destinationFolder.deleteRecursively()
+            destinationFolder.deleteTreeNoFollow()
             throw error
         } catch (error: Exception) {
-            destinationFolder.deleteRecursively()
+            destinationFolder.deleteTreeNoFollow()
             return@withContext LocalInstallerImporter.ImportResult.Failed(
                 "Gameplay could not read the disc image (only ISO9660 discs are supported)",
                 error,
@@ -107,7 +108,7 @@ object LocalDiscImageImporter {
             return@withContext LocalInstallerImporter.ImportResult.ReadyPortable(destinationFolder.name)
         }
 
-        destinationFolder.deleteRecursively()
+        destinationFolder.deleteTreeNoFollow()
         LocalInstallerImporter.ImportResult.Rejected(
             "The disc image contains no installer and no game executable",
         )

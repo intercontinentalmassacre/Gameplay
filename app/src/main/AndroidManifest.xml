@@ -120,6 +120,9 @@
 
         <!-- Epic OAuth (in-app WebView; intercepts redirect for automatic code capture) -->
         <activity
+            android:name=".ui.screen.auth.RockstarOAuthActivity" android:exported="false" />
+        <activity android:name=".ui.screen.auth.UbisoftOAuthActivity" android:exported="false" />
+        <activity
             android:name=".ui.screen.auth.EpicOAuthActivity"
             android:exported="false"
             android:theme="@style/Theme.Pluvia" />
@@ -183,6 +186,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <service
+            android:name=".service.SaveUploadJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
         <service
             android:name=".service.SteamService"
             android:enabled="true"

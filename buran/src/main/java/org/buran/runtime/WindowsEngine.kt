@@ -2,6 +2,7 @@ package org.buran.runtime
 
 import android.content.Context
 import android.os.Build
+import android.os.Bundle
 import java.io.File
 import org.buran.runtime.display.GuestScreenSize
 
@@ -11,6 +12,8 @@ internal enum class WindowsEngine(val title: String, val bits: Int) {
     BOX86("Box86 · Windows x86", 32);
 
     override fun toString() = title
+
+    fun supportsGame(bits: Int) = this.bits == bits || this == FEX && bits == 32
 
     fun stop(process: Process) {
         if (this == FEX) process.destroyForcibly() else BoxRuntime.stop(process)
@@ -28,6 +31,7 @@ internal enum class WindowsEngine(val title: String, val bits: Int) {
         cpu: BuranCpuSelection = BuranCpuSelection(),
         installedDxvk: DxvkComponents.Installed? = null,
         dxvkEnvironment: Map<String, String> = emptyMap(),
+        graphics: Bundle? = null,
         fossilize: Boolean = false,
         dependencies: SteamInstallDependencies? = null,
         dependencyProgress: File? = null,
@@ -37,12 +41,13 @@ internal enum class WindowsEngine(val title: String, val bits: Int) {
         val launchGame = external?.game ?: game
         validateGameArguments(gameArguments, launchGame != null)
         require(desktopExit == null || launchGame != null)
-        require(launchGame == null || launchGame.bits == bits) { "Для этого EXE нужен транслятор ${launchGame?.bits} бит" }
+        require(launchGame == null || supportsGame(launchGame.bits)) { "Для этого EXE нужен транслятор ${launchGame?.bits} бит" }
         require(!requiresMono || this == BOX64 && launchGame != null) { "Для Wine Mono нужен запуск игры через Box64" }
         require(!dxvk || this == BOX64 && launchGame != null) { "Для DXVK нужен запуск игры x86-64 через Box64" }
         return if (this == FEX) {
             WindowsProbe.startWindow(context, display, launchGame, desktop, gameArguments, external, desktopExit,
-                containerState, cpu.fexSystem32, dependencies, onDependencyInstalling)
+                containerState, cpu.fexSystem32, dependencies, onDependencyInstalling,
+                installedDxvk, dxvkEnvironment, graphics)
         } else {
             BoxRuntime.startWindow(context, bits, display, launchGame, desktop, requiresMono, dxvk, gameArguments,
                 external, desktopExit, containerState, box64Package = cpu.box64, installedDxvk = installedDxvk,

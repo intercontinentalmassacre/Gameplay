@@ -16,6 +16,11 @@ import java.util.Locale;
 import timber.log.Timber;
 
 public abstract class Box86_64PresetManager {
+    public static void applyBox64Preset(EnvVars env, Context context, String preset) {
+        env.putAll(getEnvVars("box64", context, preset));
+        env.put("BOX64_X11GLX", "1");
+    }
+
     public static EnvVars getEnvVars(String prefix, Context context, String id) {
         String ucPrefix = prefix.toUpperCase(Locale.ENGLISH);
         EnvVars envVars = new EnvVars();

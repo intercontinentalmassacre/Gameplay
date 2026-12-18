@@ -1,4 +1,33 @@
-# Instrumented Gamescope build
+# Gamescope for BNL
+
+Gradle packages the checked-in ARM64 executable from `buran/prebuilt/gamescope-bnl`,
+including when an older local runtime cache contains its own Gamescope build.
+
+## Rebuild the packaged executable
+
+Use Gamescope commit `8f212644c46460549035971ab914421180f61a7c` (3.16.29).
+Populate its dependencies at the revisions listed in
+[SOURCE.txt](../../prebuilt/gamescope-bnl/assets/gamescope-bnl/notices/SOURCE.txt).
+The packaged build used Debian sid ARM64 with GCC 16.2.0-5, glibc 2.43-8,
+Meson 1.12.1-2, Ninja 1.13.2-1+b1, and glslang-tools 16.6.0-1.
+Place GLM and stb in `subprojects/glm` and `subprojects/stb` using the Meson
+package overlays. Apply [gamescope-bnl.patch](gamescope-bnl.patch) from the root
+of the Gamescope tree:
+
+```sh
+patch -p1 < /path/to/Gameplay/buran/bnl/gamescope-debug/gamescope-bnl.patch
+meson setup build --buildtype=debugoptimized -Dwerror=false \
+    -Denable_openvr_support=false -Denable_tests=false \
+    -Denable_gamescope_wsi_layer=false
+ninja -C build -j4
+llvm-strip --strip-debug -o libgamescope-bnl.so build/src/gamescope
+```
+
+Copy the result to `buran/prebuilt/gamescope-bnl/jniLibs/arm64-v8a`.
+The applied patch retains the Xwayland fixes and uploads each CPU-backed
+buffer commit afresh, while keeping DMA-BUF textures cached.
+
+## Instrumented build notes
 
 The packaged Gamescope ships without wlroots debug logging, which made the X11
 hand-off impossible to trace from outside. This directory keeps the recipe that
@@ -12,7 +41,8 @@ not have to rediscover it.
 - `wlroots/xwayland/server.c`: `BNL-WLR: exec_xwayland`, `BNL-WLR: socket_connected`
 - `gamescope/src/wlserver.cpp`: `BNL-GS: ready callback` around `XOpenDisplay`
 
-`fs/patch-sources.py` applies them (idempotent, anchored replacements).
+`patch-sources.py` applies the anchored diagnostics and CPU buffer changes to an
+existing instrumentation checkout.
 
 ## Build environment
 

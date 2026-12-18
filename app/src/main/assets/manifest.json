@@ -1018,6 +1018,22 @@
         "sha256": "2c53d73c0e2f762d39a1421e62c0ba1b4beda8c60b4af5253512edb7525918ad",
         "sizeBytes": 100059303,
         "variant": "bionic"
+      },
+      {
+        "id": "proton-11.0-3-x86_64-3",
+        "name": "Proton 11.0-3 x86-64 (3)",
+        "url": "https://downloads.gamenative.app/proton-11.0-3-x86_64-3.wcp",
+        "variant": "bionic",
+        "sha256": "bf40b63ce077aeed524805ae296868ad825c8b9b1e3bf04fbffd176b9b23bec5",
+        "sizeBytes": 66114076
+      },
+      {
+        "id": "proton-11.0-3-arm64ec-3",
+        "name": "Proton 11.0-3 ARM64ec (3)",
+        "url": "https://downloads.gamenative.app/proton-11.0-3-arm64ec-3.wcp",
+        "variant": "bionic",
+        "sha256": "027308a0d9146ab3faabe8a621c98b6993278e93ff8002ed208c348a94e1ed2e",
+        "sizeBytes": 98918630
       }
     ],
     "fexcore": [
@@ -1057,6 +1073,14 @@
       }
     ],
     "vkd3d": [
+      {
+        "id": "3.2-0",
+        "name": "VKD3D 3.2",
+        "url": "https://downloads.gamenative.app/dxwrapper/vkd3d-proton-3.2.wcp",
+        "variant": "bionic",
+        "sha256": "d54f019d52194db51c2c05e451b567a22397de640a313b1740623fc77270e828",
+        "sizeBytes": 3270685
+      },
       {
         "id": "3.1-gn1-0",
         "name": "VKD3D-Proton 3.1-gn1 (GameNative)",

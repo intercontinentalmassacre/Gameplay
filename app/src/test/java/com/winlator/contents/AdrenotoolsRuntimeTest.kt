@@ -9,6 +9,7 @@ import com.winlator.xenvironment.ImageFs
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,12 +67,14 @@ class AdrenotoolsRuntimeTest {
         try {
             DefaultVersion.WRAPPER = driverId
             val env = EnvVars()
+            assertEquals(driverDir, manager.prepareDriverDirectory(driverId))
             assertTrue(manager.setDriverById(env, imageFs, driverId))
             assertEquals("$driverDir/", env.get("ADRENOTOOLS_DRIVER_PATH"))
             assertEquals(libraryName, env.get("ADRENOTOOLS_DRIVER_NAME"))
             assertEquals(imageFs.libDir.toString(), env.get("ADRENOTOOLS_HOOKS_PATH"))
 
             val systemEnv = EnvVars()
+            assertNull(manager.prepareDriverDirectory("System"))
             assertFalse(manager.setDriverById(systemEnv, imageFs, "System"))
             assertTrue(systemEnv.isEmpty)
         } finally {
@@ -80,6 +83,7 @@ class AdrenotoolsRuntimeTest {
 
         File(driverDir, libraryName).writeBytes(ByteArray(0))
         val corruptEnv = EnvVars()
+        assertNull(manager.prepareDriverDirectory(driverId))
         assertFalse(manager.setDriverById(corruptEnv, imageFs, driverId))
         assertTrue(corruptEnv.isEmpty)
     }

@@ -512,6 +512,11 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
                 throw new IllegalStateException("Launch cancelled before the guest started");
             }
         }
+        if (!toolMode && LinuxFexHybrid.isEnabled(container)) {
+            LinuxFexHybrid.start(context, new File(resolveWinePath()), launchEnv,
+                    LinuxFexHybrid.sessionX11Socket(launchEnv, rootDir.getPath()), imageFs.wineprefix,
+                    LinuxFexHybrid.selectedExes(container, launchEnv), primaryDNS);
+        }
         if (gamescopeMode) {
             EnvVars guestEnv = launchEnv;
             if (guestWrapperIcd) {
@@ -842,8 +847,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
             envVars.put("BOX64_DYNAREC_MISSING", "1");
         }
 
-        envVars.putAll(Box86_64PresetManager.getEnvVars("box64", environment.getContext(), box64Preset));
-        envVars.put("BOX64_X11GLX", "1");
+        Box86_64PresetManager.applyBox64Preset(envVars, context, box64Preset);
         File box64RCFile = new File(imageFs.getRootDir(), "/etc/config.box64rc");
         envVars.put("BOX64_RCFILE", box64RCFile.getPath());
     }

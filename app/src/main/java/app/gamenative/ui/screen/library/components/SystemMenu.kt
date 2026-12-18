@@ -747,6 +747,7 @@ fun SystemMenu(
                                 },
                                 isDestructive = amazonLoggedIn,
                             )
+                            LinkedGameAccounts(dual = false)
                             SystemMenuItem(
                                 text = stringResource(if (itchLoggedIn) R.string.itch_sign_out else R.string.itch_settings_login_title),
                                 icon = if (itchLoggedIn) Icons.AutoMirrored.Filled.Logout else Icons.AutoMirrored.Filled.Login,
@@ -1073,6 +1074,7 @@ fun DualSystemMenu(
                             connected = amazonLoggedIn,
                             onClick = if (amazonLoggedIn) onAmazonLogoutClick else onAmazonLoginClick,
                         )
+                        LinkedGameAccounts(dual = true)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
                         SystemHubServiceRow(
                             serviceName = stringResource(R.string.tab_itch),
@@ -1267,6 +1269,41 @@ private fun Preview_SystemMenu() {
                     onAmazonLogoutClick = { },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LinkedGameAccounts(dual: Boolean) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val accounts = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    LaunchedEffect(context) {
+        val linked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            buildList {
+                if (app.gamenative.service.rockstar.RockstarAuthManager.isLoggedIn(context)) add("Rockstar")
+                if (app.gamenative.service.ubisoft.UbisoftAuthManager.load(context) != null) add("Ubisoft Connect")
+            }
+        }
+        accounts.clear()
+        accounts.addAll(linked)
+    }
+    for (name in accounts) {
+        val signOut: () -> Unit = {
+            scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (name == "Rockstar") app.gamenative.service.rockstar.RockstarAuthManager.logout(context)
+                    else app.gamenative.service.ubisoft.UbisoftAuthManager.logout(context)
+                }
+                accounts.remove(name)
+            }
+        }
+        if (dual) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+            SystemHubServiceRow(serviceName = name, connected = true, onClick = signOut)
+        } else {
+            SystemMenuItem(stringResource(R.string.helper_sign_out, name), Icons.AutoMirrored.Filled.Logout,
+                onClick = signOut, isDestructive = true)
         }
     }
 }

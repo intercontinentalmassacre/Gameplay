@@ -1,7 +1,7 @@
 package org.buran.runtime.display
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
-import android.os.SystemClock
 import android.system.Os
 import org.buran.runtime.buranFilesDir
 import java.io.File
@@ -13,18 +13,17 @@ import java.util.concurrent.TimeUnit
  * Starts the packaged Gamescope on the BNL loader instead of PRoot.
  *
  * The host shim redirects `/tmp` into a private directory, so the X11 socket
- * lands in the same shared `/tmp` that the Wine guest sees. Everything below the
- * compositor (Wine, Box64) keeps using the existing launch path.
+ * lands in the same shared `/tmp` that the Wine guest sees.
  */
 internal object NativeGamescopeRuntime {
     private class Session(
-        val process: Process,
         val directory: File,
-        val sharedTmp: File,
-        val authority: File,
+        val x11: GamescopeX11,
     )
 
     private val sessions = ConcurrentHashMap<Process, Session>()
+
+    fun x11(process: Process) = sessions[process]?.x11
 
     fun owns(process: Process): Boolean = sessions.containsKey(process)
 
@@ -39,8 +38,8 @@ internal object NativeGamescopeRuntime {
         val launcher = native.resolve("libbnl_launcher.so")
         val shim = native.resolve("libbnl_gamescope.so")
         check(listOf(loader, launcher, shim).all(File::isFile)) { "В APK нет компонентов BNL" }
-        val gamescope = listOf(native.resolve("libgamescope-bnl.so"), root.resolve("usr/local/bin/gamescope"))
-            .firstOrNull(File::isFile) ?: error("Gamescope не найден в APK или rootfs")
+        val gamescope = native.resolve("libgamescope-bnl.so")
+        check(gamescope.isFile) { "В APK нет Gamescope для BNL" }
 
         val sharedTmp = X11Connection.sharedTmp(context)
         check(sharedTmp.isDirectory || sharedTmp.mkdirs()) { "Не удалось подготовить каталог X11" }
@@ -49,8 +48,7 @@ internal object NativeGamescopeRuntime {
         try {
             Os.chmod(directory.path, 0b111000000)
             stageXwayland(directory, root, native)
-            val authority = directory.resolve("Xauthority").apply { writeBytes(ByteArray(0)) }
-            Os.chmod(authority.path, 0b110000000)
+            val x11 = GamescopeX11.createSession(sharedTmp, directory)
             val icd = directory.resolve("freedreno_icd.json").apply {
                 writeText(
                     "{\"ICD\":{\"api_version\":\"1.4.0\",\"library_path\":\"" +
@@ -64,8 +62,7 @@ internal object NativeGamescopeRuntime {
                 "--backend", "wayland", "--expose-wayland",
                 "-f", "-W", "1280", "-H", "720",
                 "-w", guestSize.width.toString(), "-h", guestSize.height.toString(), "--",
-                // The placeholder child must be exec'd directly: it is a bionic binary.
-                "/system/bin/sh", "-c", "while :; do sleep 3600; done",
+                launcher.path, "--keep-alive",
             )
             process = ProcessBuilder(command).directory(directory).apply {
                 environment().clear()
@@ -75,9 +72,15 @@ internal object NativeGamescopeRuntime {
                 environment()["XDG_RUNTIME_DIR"] = waylandDir.path
                 environment()["WAYLAND_DISPLAY"] = displayName
                 environment()["DISPLAY"] = ":0"
+                environment()["XAUTHORITY"] = x11.authority.path
                 environment()["WLR_XWAYLAND"] = directory.resolve("xwayland").path
                 environment()["XKB_CONFIG_ROOT"] = root.resolve("usr/share/X11/xkb").path
                 environment()["VK_ICD_FILENAMES"] = icd.path
+                // Xwayland loads EGL and Mesa's GBM/DRI modules from the runtime rootfs.
+                environment()["__EGL_VENDOR_LIBRARY_DIRS"] = root.resolve("usr/share/glvnd/egl_vendor.d").path
+                environment()["GBM_BACKENDS_PATH"] = root.resolve("usr/lib/gbm").path
+                environment()["LIBGL_DRIVERS_PATH"] = root.resolve("usr/lib/dri").path
+                environment()["MESA_LOADER_DRIVER_OVERRIDE"] = "zink"
                 environment()["WLR_RENDERER"] = "pixman"
                 environment()["WLR_RENDER_DRM_DEVICE"] = "/dev/dri/renderD128"
                 environment()["LANG"] = "C"
@@ -86,7 +89,6 @@ internal object NativeGamescopeRuntime {
                 environment()["BNL_SHM_DIR"] = requireNotNull(sharedTmp.parentFile).path
                 environment()["BNL_SESSION"] = directory.path
                 environment()["BNL_NO_REAPER"] = "1"
-                environment()["BNL_TRACE"] = "1"
                 environment()["BNL_XWAYLAND_PRELOAD"] = shim.path
                 environment()["BNL_LAUNCH_LOADER"] = loader.path
                 environment()["BNL_LAUNCH_LIBS"] = libraries
@@ -98,32 +100,13 @@ internal object NativeGamescopeRuntime {
                 redirectErrorStream(true)
                 redirectOutput(log(context))
             }.start()
-            sessions[process] = Session(process, directory, sharedTmp, authority)
+            sessions[process] = Session(directory, x11)
             return process
         } catch (error: Exception) {
             process?.destroy()
-            directory.deleteRecursively()
+            directory.deleteTreeNoFollow()
             throw error
         }
-    }
-
-    fun awaitX11(process: Process): Map<String, String> {
-        val session = checkNotNull(sessions[process]) { "Нативная сессия Gamescope не запущена" }
-        val deadline = SystemClock.elapsedRealtime() + 60_000L
-        while (SystemClock.elapsedRealtime() < deadline) {
-            check(process.isAlive) { "Gamescope завершился до запуска Xwayland" }
-            val socket = session.sharedTmp.resolve(".X11-unix/X0")
-            if (socket.exists()) {
-                return mapOf(
-                    "DISPLAY" to ":0",
-                    "XAUTHORITY" to session.authority.path,
-                    "TMPDIR" to session.sharedTmp.path,
-                    "BURAN_X11_SOCKET" to socket.path,
-                )
-            }
-            Thread.sleep(100)
-        }
-        throw IllegalStateException("Нативный Gamescope не открыл Xwayland")
     }
 
     fun stop(process: Process) {
@@ -134,7 +117,7 @@ internal object NativeGamescopeRuntime {
             process.destroyForcibly()
             process.waitFor(1, TimeUnit.SECONDS)
         }
-        session.directory.deleteRecursively()
+        session.directory.deleteTreeNoFollow()
     }
 
     private fun stageXwayland(directory: File, root: File, native: File) {
@@ -157,7 +140,7 @@ internal object NativeGamescopeRuntime {
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
         for (index in 0..haystack.size - needle.size) {
-            if (haystack.copyOfRange(index, index + needle.size).contentEquals(needle)) return index
+            if (needle.indices.all { haystack[index + it] == needle[it] }) return index
         }
         return -1
     }
@@ -166,7 +149,7 @@ internal object NativeGamescopeRuntime {
         var index = minOf(from, haystack.size - needle.size)
         val floor = maxOf(0, from - limit)
         while (index >= floor) {
-            if (haystack.copyOfRange(index, index + needle.size).contentEquals(needle)) return index
+            if (needle.indices.all { haystack[index + it] == needle[it] }) return index
             index--
         }
         return -1

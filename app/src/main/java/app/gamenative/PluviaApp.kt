@@ -79,6 +79,13 @@ class PluviaApp : Application() {
         }
 
         NetworkMonitor.init(this)
+        appScope.launch { app.gamenative.service.SaveUploadJob.schedule(this@PluviaApp) }
+        events.on<app.gamenative.events.AndroidEvent.LibraryInstallStatusChanged, Unit> { change ->
+            appScope.launch {
+                app.gamenative.neuralscale.UpscalerDetection.scan(this@PluviaApp, "${change.source}_${change.appId}")
+            }
+            Unit
+        }
 
         // Init our custom crash handler.
         CrashHandler.initialize(this)

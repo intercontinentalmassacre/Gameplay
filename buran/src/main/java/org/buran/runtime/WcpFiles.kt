@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.util.AtomicFile
 import com.github.luben.zstd.ZstdInputStreamNoFinalizer
@@ -122,7 +123,7 @@ internal object WcpFiles {
             }
             return "$version ($revision)"
         } finally {
-            staging.deleteRecursively()
+            staging.deleteTreeNoFollow()
         }
     }
 

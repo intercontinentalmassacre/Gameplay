@@ -31,6 +31,16 @@ room {
     schemaDirectory("$projectDir/schemas")
 }
 
+// Keep the same wrapper archives for modern Buran and legacy Winlator.
+val vulkanWrapperAssets = layout.buildDirectory.dir("generated/vulkanWrappers/assets")
+val bundledVulkanWrappers = tasks.register<Sync>("bundleVulkanWrappers") {
+    from("src/legacy/assets") { include("graphics_driver/wrapper*.tzst", "graphics_driver/extra_libs.tzst") }
+    into(vulkanWrapperAssets)
+}
+tasks.matching { it.name.startsWith("mergeModern") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(bundledVulkanWrappers)
+}
+
 android {
     namespace = "app.gamenative"
     compileSdk = 36
@@ -248,6 +258,11 @@ android {
     // Configure Assets to be used in different variants
     sourceSets {
         getByName("main").assets.srcDir(rootProject.file("catalog/profiles"))
+        // Legacy builds share pure Kotlin utilities without packaging the Buran runtime.
+        for (flavor in listOf("legacy", "legacyXr")) {
+            getByName(flavor).java.srcDir(rootProject.file("buran/src/main/java/org/buran/runtime/dotnet"))
+            getByName(flavor).java.srcDir(rootProject.file("buran/src/main/java/org/buran/runtime/files"))
+        }
         getByName("legacy") {
             java.srcDir("src/nonXr/java")
             assets {
@@ -268,12 +283,14 @@ android {
             java.srcDir("src/nonXr/java")
             assets {
                 srcDirs("src/modern/assets")
+                srcDir(vulkanWrapperAssets)
             }
         }
         getByName("modernXr") {
             java.srcDir("src/nonXr/java")
             assets {
                 srcDirs("src/modern/assets")
+                srcDir(vulkanWrapperAssets)
             }
             jniLibs {
                 srcDirs("src/modern/jniLibs")

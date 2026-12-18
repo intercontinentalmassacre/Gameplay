@@ -172,6 +172,11 @@ object GOGAuthManager {
     /**
      * Get user credentials from storage, automatically refreshing if expired
      */
+    internal suspend fun storedAccountId(context: Context): String? = runCatching {
+        JSONObject(readAuthContent(File(getAuthConfigPath(context))))
+            .getJSONObject(GOGConstants.GOG_CLIENT_ID).getString("user_id")
+    }.getOrNull()
+
     suspend fun getStoredCredentials(context: Context): Result<GOGCredentials> {
         return try {
             val authConfigPath = getAuthConfigPath(context)

@@ -1,5 +1,6 @@
 package org.buran.runtime.display
 
+import org.buran.runtime.LaunchSplash
 import org.buran.runtime.buranPreferences
 import android.graphics.Canvas
 import android.graphics.RectF
@@ -111,8 +112,9 @@ internal class StandaloneMouse(
 
     init {
         val size = (48 * density).roundToInt()
-        toggle?.let { root.addView(it, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.START)) }
-        root.addView(cursor, FrameLayout.LayoutParams(
+        val splash = (0 until root.childCount).map(root::getChildAt).first { it is LaunchSplash }
+        toggle?.let { root.addView(it, root.indexOfChild(splash), FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.START)) }
+        root.addView(cursor, root.indexOfChild(splash), FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
         ))
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> cursor.invalidate() }

@@ -340,6 +340,7 @@ class Html5GameActivity : ComponentActivity() {
                     add("input-synth.js")
                 }
                 add("audio-registry.js")
+                if (File(root, "scripts/c3runtime.js").isFile || File(root, "c3runtime.js").isFile) add("packs/c3.js")
                 if (File(root, "js/rmmz_core.js").isFile) add("audio-latency.js")
             }
             val source = scripts.joinToString("\n") { script ->

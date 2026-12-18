@@ -1,5 +1,7 @@
 package app.gamenative.service.gog
 
+import org.buran.runtime.files.deleteTreeNoFollow
+import app.gamenative.utils.StoreInstallPaths
 import android.content.Context
 import app.gamenative.PluviaApp
 import app.gamenative.data.GOGCloudSavesLocation
@@ -486,31 +488,15 @@ class GOGManager @Inject constructor(
 
                 val game = getGameFromDbById(gameId)
                 val storedPath = game?.installPath?.takeIf { it.isNotBlank() }
-                val computedPath = getGameInstallPath(gameId, libraryItem.name)
-                val pathsToClean = listOfNotNull(storedPath, computedPath).distinct()
-
-                val manifestPath = File(context.filesDir, "manifests/$gameId")
-                if (manifestPath.exists()) {
-                    manifestPath.delete()
-                    Timber.i("Deleted manifest file for game $gameId")
+                // A title or storage preference can change. Do not remove a second, guessed install.
+                val path = storedPath ?: getGameInstallPath(gameId, libraryItem.name)
+                val roots = buildList {
+                    add(GOGConstants.internalGOGGamesPath)
+                    if (app.gamenative.PrefManager.externalStoragePath.isNotBlank()) add(GOGConstants.externalGOGGamesPath)
                 }
-
-                val failedPaths = mutableListOf<String>()
-                for (path in pathsToClean) {
-                    val dir = File(path)
-                    if (dir.exists()) {
-                        if (dir.deleteRecursively()) {
-                            Timber.i("Successfully deleted game directory: $path")
-                        } else {
-                            Timber.w("Failed to delete some game files at $path")
-                            failedPaths.add(path)
-                        }
-                    } else {
-                        Timber.w("GOG game directory doesn't exist: $path")
-                    }
-                    MarkerUtils.removeMarker(path, Marker.DOWNLOAD_COMPLETE_MARKER)
-                    MarkerUtils.removeMarker(path, Marker.DOWNLOAD_IN_PROGRESS_MARKER)
-                }
+                val install = StoreInstallPaths.checkedDirectory(path, roots)
+                check(install.deleteTreeNoFollow()) { "Could not remove GOG game directory: $install" }
+                File(context.filesDir, "manifests/$gameId").delete()
 
                 if (game != null) {
                     val updatedGame = game.copy(isInstalled = false, installPath = "")
@@ -526,10 +512,6 @@ class GOGManager @Inject constructor(
                 app.gamenative.PluviaApp.events.emitJava(
                     app.gamenative.events.AndroidEvent.LibraryInstallStatusChanged(libraryItem.gameId, app.gamenative.data.GameSource.GOG),
                 )
-
-                if (failedPaths.isNotEmpty()) {
-                    return@withContext Result.failure(Exception("Failed to fully delete at: ${failedPaths.joinToString()}"))
-                }
 
                 Result.success(Unit)
             } catch (e: Exception) {
@@ -1058,7 +1040,7 @@ class GOGManager @Inject constructor(
                     // through the Galaxy SDK IStorage API, which mirrors them to a fixed local path.
                     // gogdl/Heroic skip these games; fall back to that path and let the existing sync
                     // (conflict prompt included) run. Empty name => list the whole bucket unfiltered.
-                    Timber.tag("GOG").i("[Cloud Saves] Enabled with no locations for game $gameId — using Galaxy SDK storage fallback")
+                    Timber.tag("GOG").i("[Cloud Saves] Enabled with no locations for game $gameId â€” using Galaxy SDK storage fallback")
                     val fallback = GOGCloudSavesLocationTemplate(
                         "",
                         "%LOCALAPPDATA%/GOG.com/Galaxy/Applications/$clientId/Storage/Shared/Files",
@@ -1132,8 +1114,8 @@ class GOGManager @Inject constructor(
             if (result == null || result.third.isEmpty()) {
                 // The remote config API returned no locations, meaning this game either has cloud
                 // saves disabled or no save paths configured. We don't fall back to the default
-                // GOG Galaxy path (%LOCALAPPDATA%/GOG.com/Galaxy/Applications/<clientId>/Storage/…)
-                // because clientSecret also comes from the API — without it, cloud auth cannot
+                // GOG Galaxy path (%LOCALAPPDATA%/GOG.com/Galaxy/Applications/<clientId>/Storage/â€¦)
+                // because clientSecret also comes from the API â€” without it, cloud auth cannot
                 // succeed and the fallback path can never be used for a real sync.
                 Timber.tag("GOG").d("[Cloud Saves] No save locations from API for game $gameId, cloud saves not supported")
                 return@withContext null
@@ -1154,7 +1136,7 @@ class GOGManager @Inject constructor(
                 Timber.tag("GOG").d("[Cloud Saves] After GOG variable resolution: $resolvedPath")
 
                 // Install-relative locations (<?INSTALL?>) resolve to the real on-disk install dir, which
-                // is already an absolute host path — use it directly, like Heroic does. Only Windows-style
+                // is already an absolute host path â€” use it directly, like Heroic does. Only Windows-style
                 // locations (%LOCALAPPDATA% etc.) need mapping into the Wine prefix; running toAbsPathForGOG
                 // on an absolute host path wrongly re-roots it under .wine/drive_c.
                 resolvedPath = resolvedPath.replace("\\", "/")

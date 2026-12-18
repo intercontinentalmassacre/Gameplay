@@ -1,0 +1,9 @@
+LIBRARY user32.dll
+EXPORTS
+    EnumWindows@8
+    IsWindowVisible@4
+    GetWindow@8
+    GetWindowLongW@8
+    GetClassNameW@12
+    GetClientRect@8
+    GetWindowThreadProcessId@8

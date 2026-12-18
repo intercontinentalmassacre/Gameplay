@@ -1,5 +1,6 @@
 package app.gamenative.localgames
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.content.Intent
 import android.net.LocalSocket
@@ -19,7 +20,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object BuranPulseAudio {
     fun start(context: Context, intent: Intent, container: Container?): Closeable? {
         val runtime = intent.getBundleExtra("steamBionicRuntime") ?: return null
-        if ((container?.audioDriver ?: PrefManager.audioDriver) != "pulseaudio") return null
+        val audioDriver = container?.audioDriver ?: PrefManager.audioDriver
+        // Native Gamescope has a PulseAudio host, while the ALSA server belongs to the Winlator X environment.
+        if (audioDriver != "pulseaudio" && !intent.getBooleanExtra("bnlLaunch", false)) return null
         AssetUtils.preparePulseAudio(context.assets, File(context.filesDir, "pulseaudio"))
         val directory = Files.createTempDirectory(context.cacheDir.toPath(), "bp-").toFile()
         val socket = File(directory, "ps").path
@@ -30,7 +33,7 @@ internal object BuranPulseAudio {
                 try {
                     server?.destroyForcibly()
                 } finally {
-                    directory.deleteRecursively()
+                    directory.deleteTreeNoFollow()
                 }
             }
         }

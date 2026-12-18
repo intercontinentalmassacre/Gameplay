@@ -137,17 +137,7 @@ import app.gamenative.utils.ContainerUtils
 import app.gamenative.localgames.AppImageRuntime
 import app.gamenative.localgames.BuranCloudPaths
 import app.gamenative.localgames.BuranGameLaunch
-import app.gamenative.localgames.BURAN_CONTROLLER_INPUT
-import app.gamenative.localgames.BURAN_PHYSICAL_CONTROLLER
-import app.gamenative.localgames.buranControllerBindings
-import app.gamenative.localgames.buranControllerInput
-import app.gamenative.localgames.buranControllerProfile
-import app.gamenative.localgames.BuranCpuPackages
-import app.gamenative.localgames.BuranGraphicsPackages
-import app.gamenative.localgames.BuranInstalledProton
-import app.gamenative.localgames.BuranSteamClientHost
-import app.gamenative.localgames.BuranSysVShm
-import app.gamenative.localgames.BuranPulseAudio
+import app.gamenative.localgames.BuranLaunchPreparation
 import app.gamenative.localgames.BuranSteamAuth
 import app.gamenative.externaldisplay.DsHomeSecondScreen
 import app.gamenative.externaldisplay.BuranCompanionControls
@@ -174,8 +164,6 @@ import com.winlator.core.AppUtils
 import com.winlator.core.StringUtils
 import com.winlator.core.TarCompressorUtils
 import com.winlator.xenvironment.ImageFSLegacyMigrator
-import com.winlator.xenvironment.ImageFs
-import com.winlator.xenvironment.ImageFsInstaller
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientObjects.ECloudPendingRemoteOperation
 import java.io.File
 import java.io.Closeable
@@ -246,7 +234,7 @@ private fun resolveGameAppId(context: Context, appId: String): GameResolutionRes
         GameSource.STEAM -> {
             // isAppInstalled uses getAppInfoOf internally to derive the game dir name.
             // if the service hasn't started yet (instance==null), getAppInfoOf returns
-            // null → empty dir name → marker check fails → false negative.
+            // null â†’ empty dir name â†’ marker check fails â†’ false negative.
             // skip the redundant DB query and fall back to container existence.
             if (SteamService.getAppInfoOf(gameId) != null) {
                 SteamService.isAppInstalled(gameId)
@@ -313,7 +301,7 @@ private fun resolveGameAppId(context: Context, appId: String): GameResolutionRes
 }
 
 
-/** Check if launch should be deferred — Steam needs login, GOG/Epic/Amazon need service startup */
+/** Check if launch should be deferred â€” Steam needs login, GOG/Epic/Amazon need service startup */
 private fun needsDeferLaunch(context: Context, appId: String): Boolean {
     val gameSource = ContainerUtils.extractGameSourceFromContainerId(appId)
     return when (gameSource) {
@@ -398,6 +386,12 @@ fun PluviaMain(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    app.gamenative.launch.BaseGameGate.Prompt { id ->
+        viewModel.setRequestedLibraryAppId("STEAM_$id")
+        if (navController.currentDestination?.route?.startsWith(PluviaScreen.Home.route) != true) {
+            navController.navigate(PluviaScreen.Home.route + "?offline=false")
+        }
+    }
     var buranSessionAppId by rememberSaveable { mutableStateOf<String?>(null) }
     var buranSessionTitle by rememberSaveable { mutableStateOf("") }
     var explicitSteamOffline by rememberSaveable { mutableStateOf(false) }
@@ -626,7 +620,7 @@ fun PluviaMain(
                         !SteamUtils.awaitSteamLogin()
                     }
                 }
-                // sync viewModel — dialog retries + replaceSteamApi read isOffline.value
+                // sync viewModel â€” dialog retries + replaceSteamApi read isOffline.value
                 viewModel.setOffline(isOffline)
                 preLaunchApp(
                     context = context,
@@ -650,7 +644,7 @@ fun PluviaMain(
     LaunchedEffect(Unit) {
         MainActivity.consumePendingLaunchRequest()?.let { launchRequest ->
             Timber.i("[PluviaMain]: Processing pending launch request for app ${launchRequest.appId}")
-            // defer if service isn't ready yet — will be processed on ServiceReady/OnLogonEnded
+            // defer if service isn't ready yet â€” will be processed on ServiceReady/OnLogonEnded
             // consume+requeue is safe: both calls are non-suspending, so no other coroutine
             // can interleave between them on the main dispatcher (cooperative scheduling).
             if (needsDeferLaunch(context, launchRequest.appId)) {
@@ -689,7 +683,7 @@ fun PluviaMain(
         }
     }
 
-    // timeout stale pending requests — if service never starts, don't hang indefinitely
+    // timeout stale pending requests â€” if service never starts, don't hang indefinitely
     // keyed on generation so timeout restarts each time a new request is deferred
     LaunchedEffect(pendingLaunchGeneration) {
         if (pendingLaunchGeneration == 0) return@LaunchedEffect
@@ -747,7 +741,7 @@ fun PluviaMain(
                             popUpTo(navController.graph.startDestinationId) { saveState = false }
                         }
                     }
-                    // finalAppId — track what actually launched (may differ from launchRequest.appId after resolution)
+                    // finalAppId â€” track what actually launched (may differ from launchRequest.appId after resolution)
                     launchIntentApp(resolution.finalAppId, launchRequest.containerConfig != null)
                 }
             }
@@ -1130,7 +1124,7 @@ fun PluviaMain(
                 )
             }
             onConfirmClick = { resumeLaunch(skipCloud = false) }
-            onActionClick = { resumeLaunch(skipCloud = true) }
+            if (msgDialogState.actionBtnText != null) onActionClick = { resumeLaunch(skipCloud = true) }
             onDismissClick = { setMessageDialogState(MessageDialogState(false)) }
             onDismissRequest = onDismissClick
         }
@@ -1318,6 +1312,7 @@ fun PluviaMain(
         }
 
         DialogType.ACCOUNT_SESSION_ACTIVE -> {
+            val skipCloudSyncOnConfirm = msgDialogState.skipCloudSync
             onConfirmClick = {
                 setMessageDialogState(MessageDialogState(false))
                 viewModel.viewModelScope.launch {
@@ -1326,6 +1321,7 @@ fun PluviaMain(
                     preLaunchApp(
                         context = context,
                         appId = state.launchedAppId,
+                        skipCloudSync = skipCloudSyncOnConfirm,
                         useTemporaryOverride = IntentLaunchManager.hasTemporaryOverride(state.launchedAppId),
                         setLoadingDialogVisible = viewModel::setLoadingDialogVisible,
                         setLoadingProgress = viewModel::setLoadingDialogProgress,
@@ -1523,7 +1519,7 @@ fun PluviaMain(
             ) {
                 Timber.w("[Snackbar]: Display timed out before dismissal")
             }
-            // snackbar dismissed (timeout or new message) — reset exit flag
+            // snackbar dismissed (timeout or new message) â€” reset exit flag
             exitSnackbarVisible = false
         }
     }
@@ -1812,7 +1808,7 @@ fun PluviaMain(
                     arguments = listOf(
                         navArgument("offline") {
                             type = NavType.BoolType
-                            defaultValue = false // default when the query param isn’t present
+                            defaultValue = false // default when the query param isnâ€™t present
                         },
                     ),
                 ) { backStackEntry ->
@@ -2056,7 +2052,7 @@ fun PluviaMain(
             GameInviteOverlay()
             DsHomePresentationHost(appearance)
 
-            // Global system menu (L3 overlay) — visible from every screen. The
+            // Global system menu (L3 overlay) â€” visible from every screen. The
             // second display owns its own full-screen hub, so skip here when DS.
             if (layerController.isSystemOpen && !hasExternalDisplay) {
                 SystemMenu(
@@ -2283,6 +2279,7 @@ private fun preLaunchApp(
                 visible = true,
                 type = DialogType.ACCOUNT_SESSION_ACTIVE,
                 retryWithBuran = usesBuran,
+                skipCloudSync = skipCloudSync,
                 title = context.getString(R.string.main_app_running_title),
                 message = context.getString(R.string.main_app_running_message, otherApp.name),
                 confirmBtnText = context.getString(R.string.main_play_anyway),
@@ -2292,16 +2289,21 @@ private fun preLaunchApp(
         return true
     }
 
-    fun showBuranSteamLoginUnavailable() {
+    fun showBuranSteamLoginUnavailable(requiresSteamClient: Boolean = false) {
+        val message = when {
+            !requiresSteamClient -> R.string.buran_steam_login_unavailable
+            SteamUtils.hasStoredCredentials() -> R.string.buran_steam_client_connection_timeout
+            else -> R.string.buran_steam_client_sign_in_required
+        }
         setLoadingDialogVisible(false)
         setMessageDialogState(
             MessageDialogState(
                 visible = true,
                 type = DialogType.BURAN_STEAM_LOGIN_UNAVAILABLE,
                 title = context.getString(R.string.no_connection_to_steam),
-                message = context.getString(R.string.buran_steam_login_unavailable),
+                message = context.getString(message),
                 confirmBtnText = context.getString(R.string.connection_retry),
-                actionBtnText = context.getString(R.string.main_launch_anyway),
+                actionBtnText = if (requiresSteamClient) null else context.getString(R.string.main_launch_anyway),
                 dismissBtnText = context.getString(R.string.cancel),
             ),
         )
@@ -2602,9 +2604,6 @@ private fun preLaunchApp(
             return@launch
         }
 
-        // Avoid scanning or writing saves while the previous session is still syncing.
-        app.gamenative.service.ExitCloudSyncQueue.process.await(appId)
-
         if (gameSource == GameSource.CUSTOM_GAME) {
             val folder = CustomGameScanner.getFolderPathFromAppId(appId)?.let(::File)
             if (folder != null && CustomGameScanner.isReceivedGameFolder(folder)) {
@@ -2641,6 +2640,16 @@ private fun preLaunchApp(
             return@launch
         }
 
+        if (gameSource == GameSource.STEAM && !bootToContainer &&
+            !app.gamenative.launch.BaseGameGate.confirm(context, appId, isOffline || !SteamService.isConnected, setLoadingDialogVisible)
+        ) return@launch
+
+        // Avoid scanning or writing saves while the previous session is still syncing.
+        app.gamenative.service.ExitCloudSyncQueue.process.await(appId)
+        app.gamenative.service.SaveUploadJob.clear(context, appId)
+        // A scheduler callback may have started while the pending entry was being removed.
+        app.gamenative.service.ExitCloudSyncQueue.process.await(appId)
+
         val supportsBuran = gameSource == GameSource.CUSTOM_GAME || gameSource == GameSource.STEAM
         if (!bootToContainer && !useTemporaryOverride && supportsBuran &&
             launchWithBuran != null && BuranGameLaunch.isSelected(context, appId)
@@ -2651,16 +2660,6 @@ private fun preLaunchApp(
                 val intent = checkNotNull(BuranGameLaunch.playIntent(context, appId, existing, steamOnlineAllowed)) {
                     context.getString(R.string.local_runtime_buran_incompatible)
                 }
-                val controlsManager = PluviaApp.inputControlsManager
-                    ?: com.winlator.inputcontrols.InputControlsManager(context)
-                val controllerProfile = buranControllerProfile(controlsManager, existing)
-                val touchSensitivity = controllerProfile?.cursorSpeed?.takeIf { it.isFinite() && it > 0f } ?: 1f
-                if (BuranGameLaunch.selection(context, appId) == BuranGameLaunch.Runtime.BNL) {
-                    intent.putExtra("bnlLaunch", true)
-                }
-                intent.putExtra("touchSensitivity", touchSensitivity)
-                intent.putExtra(BURAN_CONTROLLER_INPUT, buranControllerInput(existing))
-                buranControllerBindings(controllerProfile)?.let { intent.putExtra(BURAN_PHYSICAL_CONTROLLER, it) }
                 val requiresSteamClient = gameSource == GameSource.STEAM &&
                     (intent.getBooleanExtra("usesSteamClient", false) ||
                         (steamOnlineAllowed && intent.getBooleanExtra("hasSteamApi", false)))
@@ -2670,10 +2669,15 @@ private fun preLaunchApp(
                     (!SteamService.isLoggedIn || !SteamService.isConnected)
                 ) {
                     val hasInternet = NetworkMonitor.hasInternet.value
-                    if (hasInternet) {
+                    if (hasInternet && (!requiresSteamClient || SteamUtils.hasStoredCredentials())) {
                         setLoadingMessage(context.getString(R.string.connecting_to_steam))
                         setLoadingProgress(-1f)
-                        SteamUtils.awaitSteamLogin()
+                        // Allow a stalled WebSocket to be replaced, then give the next endpoint time to log in.
+                        val timeout = SteamService.CONNECTION_TIMEOUT_MS + SteamUtils.STEAM_LOGIN_AWAIT_MS +
+                            (if (requiresSteamClient) 30_000L else 0L)
+                        SteamUtils.awaitSteamLogin(timeout, retrySavedSession = requiresSteamClient) {
+                            SteamService.requestLaunchConnection(context)
+                        }
                     }
                     if (!requiresSteamClient && (hasInternet || retrySteamLogin) &&
                         (!SteamService.isLoggedIn || !SteamService.isConnected)
@@ -2684,22 +2688,16 @@ private fun preLaunchApp(
                 }
                 val steamOnline = steamOnlineAllowed && SteamService.isLoggedIn && SteamService.isConnected
                 if (requiresSteamClient && !steamOnline) {
-                    showBuranRuntimeError(context.getString(if (steamOnlineAllowed) R.string.buran_steam_client_sign_in_required else R.string.buran_client_offline))
+                    if (steamOnlineAllowed) showBuranSteamLoginUnavailable(requiresSteamClient = true)
+                    else showBuranRuntimeError(context.getString(R.string.buran_client_offline))
                     return@launch
                 }
                 if (steamOnline && promptForActiveSteamSession(usesBuran = true)) return@launch
-                if (existing != null) {
-                    // Buran bypasses the Winlator launch setup but reads the same installed packages.
-                    ContainerComponentPreparation.ensureInstalled(
-                        context, existing.containerJson, setLoadingMessage, setLoadingProgress,
-                    )
-                    LaunchDependencies().ensureLaunchDependencies(
-                        context, existing, gameSource, gameId, setLoadingMessage, setLoadingProgress,
-                        prepareSteamAssets = false,
-                    )
-                }
-                BuranCpuPackages.attach(context, existing, intent)
-                BuranGraphicsPackages.attach(context, existing, intent)
+                val preparation = BuranLaunchPreparation(
+                    context, appId, existing, intent, requiresSteamClient,
+                    LaunchDependencyCallbacks(setLoadingMessage, setLoadingProgress),
+                )
+                val proton = preparation.prepare(gameSource, gameId)
                 val steamAccountId = if (gameSource == GameSource.STEAM) SteamUtils.getSteam3AccountId() else null
                 val resolver = steamAccountId?.takeIf { it > 0 }?.let {
                     BuranCloudPaths.prefixToPath(context, appId, it, intent)
@@ -2712,50 +2710,12 @@ private fun preLaunchApp(
                 }
                 val cloudSession = if (resolver != null && steamAccountId != null && steamOnline && shouldSyncCloud
                 ) BuranSteamCloudSession(steamAccountId, resolver) else null
-                if (!requiresSteamClient && BuranInstalledProton.configuredVersion(existing) != null) {
-                    try {
-                        BuranInstalledProton.attach(context, appId, existing, intent)
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                        showBuranRuntimeError(error.localizedMessage ?: context.getString(R.string.buran_proton_prefix_unavailable))
-                        return@launch
-                    }
-                }
 
                 suspend fun launchBuran() {
                     var host: Closeable? = null
                     var handedOff = false
                     try {
-                        if (requiresSteamClient) {
-                            setLoadingMessage(context.getString(R.string.connecting_to_steam))
-                            setLoadingProgress(-1f)
-                            host = BuranSteamClientHost.start(
-                                context, intent, existing,
-                                LaunchDependencyCallbacks(setLoadingMessage, setLoadingProgress),
-                            )
-                        } else {
-                            host = BuranInstalledProton.attachCasefoldProjection(context, intent)
-                        }
-                        BuranSysVShm.start(context, intent)?.let { sharedMemory ->
-                            val steamClient = host
-                            host = Closeable {
-                                try {
-                                    steamClient?.close()
-                                } finally {
-                                    sharedMemory.close()
-                                }
-                            }
-                        }
-                        BuranPulseAudio.start(context, intent, existing)?.let { audio ->
-                            val guestHost = host
-                            host = Closeable {
-                                try {
-                                    guestHost?.close()
-                                } finally {
-                                    audio.close()
-                                }
-                            }
-                        }
+                        host = preparation.start(proton)
                         withContext(Dispatchers.Main) {
                             launchWithBuran(intent, cloudSession, steamOnline, host)
                             handedOff = true
@@ -2814,7 +2774,7 @@ private fun preLaunchApp(
         }
 
         // Native Android (Steam Frame / Lepton) build: no Wine/Proton container, no manifest
-        // components to resolve — skip straight to launch.
+        // components to resolve â€” skip straight to launch.
         if (container.platform.equals(Container.PLATFORM_ANDROID, ignoreCase = true)) {
             setLoadingDialogVisible(false)
             onSuccess(context, appId)
@@ -2849,8 +2809,8 @@ private fun preLaunchApp(
 
         val isLocalSavesOnly = ContainerUtils.isLocalSavesOnly(context, appId)
 
-        // Migrate legacy on-disk imagefs layout (e.g. legacy Proton → shared paths) before manifest
-        // installs or launch deps — resolveMissingManifestInstallRequests can install Proton too.
+        // Migrate legacy on-disk imagefs layout (e.g. legacy Proton â†’ shared paths) before manifest
+        // installs or launch deps â€” resolveMissingManifestInstallRequests can install Proton too.
         val legacyImageFsRoot = File(context.filesDir, "imagefs")
         val migrationOk = ImageFSLegacyMigrator.migrateLegacyDirsIfNeeded(
             context,
@@ -2874,8 +2834,11 @@ private fun preLaunchApp(
             return@launch
         }
 
-        // When "Open container" is used we boot to desktop/file manager only — skip executable check
+        // When "Open container" is used we boot to desktop/file manager only â€” skip executable check
         if (!bootToContainer) {
+            if (gameSource == GameSource.EPIC && !container.isEpicOfflineMode && app.gamenative.NetworkMonitor.hasInternet.value) {
+                EpicService.getInstance()?.epicManager?.backfillLaunchRecord(context, gameId, container.language.orEmpty())
+            }
             // Verify we have a launch executable for all platforms before proceeding (fail fast, avoid black screen)
             val effectiveExe = when (gameSource) {
                 GameSource.STEAM -> SteamService.getLaunchExecutable(appId, container)
@@ -2926,7 +2889,7 @@ private fun preLaunchApp(
         }
 
         // download any manifest components (wine/proton, dxvk, etc.) the container's config
-        // references but that aren't installed yet — all sources, including custom games
+        // references but that aren't installed yet â€” all sources, including custom games
         try {
             ContainerComponentPreparation.ensureInstalled(context, container.containerJson, setLoadingMessage, setLoadingProgress)
         } catch (e: Exception) {
@@ -2938,7 +2901,7 @@ private fun preLaunchApp(
         // Skip the check if booting to container (Open Container menu option)
         val isCustomGame = gameSource == GameSource.CUSTOM_GAME || gameSource == GameSource.ITCH
 
-        // set up Ubuntu file system — download required files and install
+        // set up Ubuntu file system â€” download required files and install
         try {
             LaunchDependencies().ensureLaunchDependencies(
                 context = context,
@@ -2947,6 +2910,9 @@ private fun preLaunchApp(
                 gameId = gameId,
                 setLoadingMessage = setLoadingMessage,
                 setLoadingProgress = setLoadingProgress,
+            )
+            if (!bootToContainer) app.gamenative.service.StoreLaunch.prepare(
+                context, container, gameSource, gameId, setLoadingMessage, setLoadingProgress,
             )
         } catch (e: Exception) {
             Timber.tag("preLaunchApp").e(e, "ensureLaunchDependencies failed")
@@ -2964,15 +2930,6 @@ private fun preLaunchApp(
         }
 
         try {
-            if (!SteamService.isImageFsInstallable(context, container.containerVariant)) {
-                setLoadingMessage("Downloading first-time files")
-                SteamService.downloadImageFs(
-                    onDownloadProgress = { setLoadingProgress(it / 1.0f) },
-                    this,
-                    variant = container.containerVariant,
-                    context = context,
-                ).await()
-            }
             if (container.containerVariant.equals(Container.GLIBC) &&
                 !SteamService.isFileInstallable(context, "imagefs_patches_gamenative.tzst")
             ) {
@@ -2996,7 +2953,10 @@ private fun preLaunchApp(
                     STEAM_EMULATOR_ARCHIVE,
                 ).await()
             }
-            if ((container.isLaunchRealSteam || container.isLaunchBionicSteam) && !SteamService.isFileInstallable(context, "steam.tzst")) {
+            if (app.gamenative.service.HeadlessSteam.enabled(container)) {
+                setLoadingMessage(context.getString(R.string.main_downloading_steam))
+                app.gamenative.service.HeadlessSteam.ensure(context, setLoadingProgress)
+            } else if ((container.isLaunchRealSteam || container.isLaunchBionicSteam) && !SteamService.isFileInstallable(context, "steam.tzst")) {
                 setLoadingMessage(context.getString(R.string.main_downloading_steam))
                 SteamService.downloadSteam(
                     onDownloadProgress = { setLoadingProgress(it / 1.0f) },
@@ -3004,7 +2964,7 @@ private fun preLaunchApp(
                     context = context,
                 ).await()
             }
-            if ((container.isLaunchRealSteam || container.isLaunchBionicSteam) && !SteamService.isFileInstallable(context, "steam-token.tzst")) {
+            if (!app.gamenative.service.HeadlessSteam.enabled(container) && (container.isLaunchRealSteam || container.isLaunchBionicSteam) && !SteamService.isFileInstallable(context, "steam-token.tzst")) {
                 setLoadingMessage("Downloading steam-token")
                 SteamService.downloadFile(
                     onDownloadProgress = { setLoadingProgress(it / 1.0f) },
@@ -3028,16 +2988,8 @@ private fun preLaunchApp(
             return@launch
         }
 
-        val loadingMessage = if (container.containerVariant.equals(Container.GLIBC)) {
-            context.getString(R.string.main_installing_glibc)
-        } else {
-            context.getString(R.string.main_installing_bionic)
-        }
-        setLoadingMessage(loadingMessage)
         val imageFsInstallSuccess = try {
-            ImageFsInstaller.installIfNeededFuture(context, context.assets, container) { progress ->
-                setLoadingProgress(progress / 100f)
-            }.get()
+            ContainerComponentPreparation.ensureImage(context, container, setLoadingMessage, setLoadingProgress)
         } catch (e: Exception) {
             showSetupError(e)
             return@launch
@@ -3068,7 +3020,7 @@ private fun preLaunchApp(
 
         // For Custom Games, bypass Steam Cloud operations entirely and proceed to launch
         if (isCustomGame) {
-            Timber.tag("preLaunchApp").i("Custom Game detected for $appId — skipping Steam Cloud sync and launching container")
+            Timber.tag("preLaunchApp").i("Custom Game detected for $appId â€” skipping Steam Cloud sync and launching container")
             setLoadingDialogVisible(false)
             onSuccess(context, appId)
             return@launch
@@ -3080,7 +3032,7 @@ private fun preLaunchApp(
             if (isLocalSavesOnly || skipCloudSync) {
                 Timber.tag("GOG").i("[Cloud Saves] Skipping pre-game cloud sync for $appId")
             } else {
-                Timber.tag("GOG").i("[Cloud Saves] GOG Game detected for $appId — syncing cloud saves before launch")
+                Timber.tag("GOG").i("[Cloud Saves] GOG Game detected for $appId â€” syncing cloud saves before launch")
 
                 // Map an explicit user choice (from the conflict dialog) to a forced sync direction.
                 val gogPreferredAction = when (preferredSave) {
@@ -3093,7 +3045,7 @@ private fun preLaunchApp(
                 if (gogPreferredAction == null) {
                     val conflict = GOGService.detectCloudSaveConflict(context, appId)
                     if (conflict != null) {
-                        Timber.tag("GOG").i("[Cloud Saves] Conflict detected for $appId — prompting user")
+                        Timber.tag("GOG").i("[Cloud Saves] Conflict detected for $appId â€” prompting user")
                         val localDate = Date(conflict.localTimestamp).toString()
                         val remoteDate = Date(conflict.remoteTimestamp).toString()
                         setLoadingDialogVisible(false)
@@ -3137,7 +3089,7 @@ private fun preLaunchApp(
         // For Amazon Games, skip cloud sync entirely (Amazon doesn't support cloud saves)
         val isAmazonGame = gameSource == GameSource.AMAZON
         if (isAmazonGame) {
-            Timber.tag("preLaunchApp").i("Amazon Game detected for $appId — skipping cloud sync and launching container")
+            Timber.tag("preLaunchApp").i("Amazon Game detected for $appId â€” skipping cloud sync and launching container")
             setLoadingDialogVisible(false)
             onSuccess(context, appId)
             return@launch
@@ -3146,11 +3098,16 @@ private fun preLaunchApp(
         // For Epic Games, sync cloud saves before launch (executable already verified above via EpicService.getLaunchExecutable)
         val isEpicGame = gameSource == GameSource.EPIC
         if (isEpicGame) {
+            if (!container.isEpicOfflineMode && app.gamenative.NetworkMonitor.hasInternet.value &&
+                !app.gamenative.service.epic.confirmEpicAgreements(context, gameId)) {
+                setLoadingDialogVisible(false)
+                return@launch
+            }
             if (isLocalSavesOnly || skipCloudSync) {
                 Timber.tag("Epic").i("[Cloud Saves] Skipping pre-game cloud sync for $appId")
             } else {
                 // Handle Cloud Saves
-                Timber.tag("Epic").i("[Cloud Saves] Epic Game detected for $appId — syncing cloud saves before launch")
+                Timber.tag("Epic").i("[Cloud Saves] Epic Game detected for $appId â€” syncing cloud saves before launch")
                 // Sync cloud saves (download latest saves before playing)
                 Timber.tag("Epic").d("[Cloud Saves] Starting pre-game download sync for $appId")
                 val syncSuccess = app.gamenative.service.epic.EpicCloudSavesManager.syncCloudSaves(
@@ -3177,7 +3134,7 @@ private fun preLaunchApp(
 
         if (skipCloudSync || isLocalSavesOnly) {
             if (isLocalSavesOnly) {
-                Timber.tag("preLaunchApp").i("Local saves only enabled for $appId — skipping Steam Cloud sync")
+                Timber.tag("preLaunchApp").i("Local saves only enabled for $appId â€” skipping Steam Cloud sync")
             } else {
                 Timber.tag("preLaunchApp").w("Skipping Steam Cloud sync for $appId by user request")
             }
@@ -3223,7 +3180,7 @@ private fun preLaunchApp(
                 // before we check for updates (avoids false re-download prompt).
                 SteamService.getAppDownloadInfo(gameId)?.let { activeDownload ->
                     Timber.tag("Workshop").i(
-                        "Active workshop download in progress for appId=$gameId, waiting…"
+                        "Active workshop download in progress for appId=$gameId, waitingâ€¦"
                     )
                     setLoadingMessage(context.getString(R.string.workshop_checking_mods))
                     setLoadingProgress(-1f)

@@ -3,10 +3,13 @@ package app.gamenative.localgames
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import app.gamenative.BuildConfig
 import app.gamenative.R
 import app.gamenative.utils.downloader.ContainerFilesDownloader
 import com.winlator.container.Container
+import com.winlator.container.ContainerFiles
 import com.winlator.container.ContainerManager
+import com.winlator.contents.ContentProfile.ContentType
 import com.winlator.contents.ContentsManager
 import com.winlator.core.WineInfo
 import com.winlator.core.DefaultVersion
@@ -27,26 +30,25 @@ import java.security.MessageDigest
 
 internal object BuranInstalledProton {
     const val STEAM_CLIENT_PROTON = "proton-10.0-arm64ec-2"
+    private val sharedVersion = Regex("proton-[0-9.]+(?:-[0-9]+)?-arm64ec(?:-[0-9]+)?")
+    data class Selection(val version: String, val wine: File)
 
     fun configuredVersion(container: Container?): String? =
         container?.takeIf { it.containerVariant.equals(Container.BIONIC, true) }
             ?.wineVersion?.takeIf { it.startsWith("proton-", true) && "arm64ec" in it.lowercase() }
 
-    fun resolve(context: Context, version: String): File? {
-        val contents = ContentsManager(context).also { it.syncContents() }
+    fun resolve(context: Context, version: String, contents: ContentsManager = ContentsManager(context).also { it.syncContents() }): File? {
         val info = WineInfo.fromIdentifier(context, contents, version)
         if (!info.isArm64EC) return null
         val configured = info.path?.takeIf { it.isNotBlank() }?.let(::File)
-        val shared = context.filesDir.resolve("imagefs_shared/proton")
-        val knownShared = when {
-            version == STEAM_CLIENT_PROTON -> shared.resolve("proton-10.0-arm64ec")
-            version.matches(Regex("proton-[0-9.]+(?:-[0-9]+)?-arm64ec(?:-[0-9]+)?")) ->
-                shared.resolve(version)
-            else -> null
-        }
+        val shared = ImageFs.getSharedProtonDir(context)
+        val knownShared = version.takeIf(sharedVersion::matches)?.let(shared::resolve)
         val files = context.filesDir.canonicalFile.toPath()
         val revisionless = version.substringBeforeLast("-").takeIf {
             version.matches(Regex("proton-[0-9.]+(?:-[0-9]+)?-arm64ec-[0-9]+"))
+        }?.takeIf {
+            // A registered pack in a revisionless directory must match the requested revision.
+            contents.getProfileByEntryName(it) == null
         }?.let(shared::resolve)
         return listOfNotNull(configured, knownShared, revisionless).asSequence().map { it.canonicalFile }.firstOrNull { wine ->
             wine.toPath().startsWith(files) &&
@@ -57,31 +59,81 @@ internal object BuranInstalledProton {
         }
     }
 
-    fun attach(context: Context, appId: String, container: Container?, intent: Intent) {
-        val version = configuredVersion(container)
-            ?: error(context.getString(R.string.buran_proton_incompatible))
-        val wine = resolve(context, version)
-            ?: error(context.getString(R.string.buran_proton_not_installed, version))
-        val fex = fexSystem32(context, container)
-            ?: error(context.getString(R.string.buran_proton_fex_unavailable))
+    fun installedFallback(context: Context): Selection? {
+        val contents = ContentsManager(context).also { it.syncContents() }
+        // Winlator stores the revision in profile.json, outside the shared directory name.
+        // Keep it in the identifier used for prefix keys and compatible Steam bridges.
+        val registered = contents.getProfiles(ContentType.CONTENT_TYPE_PROTON).orEmpty()
+            .filter { it.remoteUrl == null }
+            .map { ContentsManager.getEntryName(it).substringAfter('-').lowercase() }
+            .filter(sharedVersion::matches)
+        val directories = ImageFs.getSharedProtonDir(context).list().orEmpty()
+            .filter { sharedVersion.matches(it) && contents.getProfileByEntryName(it) == null }
+        return (listOf(DefaultVersion.BIONIC_WINE_VERSION) + registered.sortedDescending() +
+            STEAM_CLIENT_PROTON + directories.sortedDescending()).distinct().firstNotNullOfOrNull { version ->
+            resolve(context, version, contents)?.let { Selection(version, it) }
+        }
+    }
+
+    fun requireSelection(context: Context, version: String): Selection =
+        Selection(version, resolve(context, version)
+            ?: error(context.getString(R.string.buran_proton_not_installed, version)))
+
+    fun attach(context: Context, appId: String, container: Container?, intent: Intent, proton: Selection) {
+        val version = proton.version
         val key = MessageDigest.getInstance("SHA-256").digest("$appId\u0000$version".toByteArray())
             .take(16).joinToString("") { "%02x".format(it) }
         val prefix = context.filesDir.resolve("buran-installed-proton/$key/.wine")
-        preparePrefix(context, wine, version, prefix, intent)
+        val runtime = prepareRuntime(context, container, intent, proton, prefix)
+        runtime.putBoolean("steamClient", false)
+        intent.putExtra("steamBionicRuntime", runtime)
+    }
+
+    /** Steam stages its own Wine tree, but uses the same prefix and CPU/graphics setup. */
+    fun prepareRuntime(
+        context: Context, container: Container?, intent: Intent, proton: Selection, prefix: File,
+    ): Bundle {
+        val fex = BuranCpuPackages.fexSystem32(context, container)
+            ?: error(context.getString(R.string.buran_proton_fex_unavailable))
+        val wow = wowBox64(context, container)
+        preparePrefix(context, proton.wine, proton.version, prefix, intent)
         configureBuranWineDesktop(prefix, intent.getBooleanExtra("wineDesktop", false), intent.getStringExtra(BURAN_SCREEN_SIZE))
         linkSteamSaves(prefix, intent)
-        if (intent.getIntExtra("steamAppId", 0) > 0) BuranPhysXDependencies.reuse(container, prefix)
-        BuranGraphicsPackages.attachInstalledProtonFallback(context, intent)
-        val runtime = Bundle().apply {
-            putBoolean("steamClient", false)
-            putString("wineRoot", wine.path)
-            putString("prefix", prefix.path)
-            putString("fexSystem32", fex.path)
-            putStringArrayList("fexEnvironment", BuranCpuPackages.fexEnvironment(context, container))
-            wowBox64(context, container)?.let { putString("wowBox64", it.path) }
-            intent.getBundleExtra("buranGraphics")?.let { putBundle("buranGraphics", it) }
+        if (container?.rootDir != null) {
+            BuranPhysXDependencies.reuse(container, prefix)
+            reuseVc80(container, prefix)
         }
-        intent.putExtra("steamBionicRuntime", runtime)
+        BuranGraphicsPackages.attachInstalledProtonFallback(context, intent)
+        return Bundle().apply {
+            putString("wineRoot", proton.wine.path)
+            putString("prefix", prefix.path)
+            ImageFs.find(context).libDir.resolve(BuildConfig.PRELOAD_BIONIC_SO).takeIf { it.isFile }?.let {
+                putString("wineWxLibrary", it.path)
+            }
+            putString("fexSystem32", fex.path)
+            putStringArrayList("cpuEnvironment", BuranCpuPackages.cpuEnvironment(context, container, wow != null))
+            wow?.let { putString("wowBox64", it.path) }
+            intent.getBundleExtra(BuranGraphicsPackages.EXTRA)?.let { putBundle(BuranGraphicsPackages.EXTRA, it) }
+        }
+    }
+
+    private fun reuseVc80(container: Container, prefix: File) {
+        val roots = listOfNotNull(ContainerFiles.upperDir(container), ContainerFiles.lowerDir(container))
+        for (relative in listOf("drive_c/windows/winsxs", "drive_c/windows/winsxs/manifests")) {
+            val destination = prefix.resolve(relative)
+            check(destination.canonicalFile.toPath().startsWith(prefix.canonicalFile.toPath()))
+            for (root in roots) {
+                val source = root.resolve(relative)
+                if (!source.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())) continue
+                for (entry in source.listFiles().orEmpty()) {
+                    if (!entry.name.startsWith("x86_microsoft.vc80.crt_", true)) continue
+                    if (ContainerFiles.resolve(container, "$relative/${entry.name}") != entry) continue
+                    if (Files.isSymbolicLink(entry.toPath())) continue
+                    Files.createDirectories(destination.toPath())
+                    BuranPrivatePrefixFiles.copySeed(entry.toPath(), destination.resolve(entry.name).toPath())
+                }
+            }
+        }
     }
 
     fun attachCasefoldProjection(context: Context, intent: Intent): Closeable? {
@@ -135,56 +187,11 @@ internal object BuranInstalledProton {
         }
     }
 
-    fun fexSystem32(context: Context, container: Container?): File? {
-        val image = ImageFs.find(context)
-        val gameSystem32 = container?.rootDir?.resolve(".wine/drive_c/windows/system32")
-        val version = container?.getFEXCoreVersion().orEmpty()
-        val selected = listOfNotNull(
-            BuranCpuPackages.fexSystem32(context, container),
-            gameSystem32?.takeIf { container?.getExtra("fexcoreVersion") == version },
-            context.filesDir.resolve("contents/fexcore").resolve(version).resolve("system32").takeIf {
-                version.matches(Regex("[A-Za-z0-9._+~-]+")) && version !in setOf(".", "..")
-            },
-        )
-        val defaults = listOfNotNull(
-            gameSystem32,
-            image.rootDir.resolve("${ImageFs.WINEPREFIX}/drive_c/windows/system32"),
-            context.filesDir.resolve("contents/fexcore/2611-gn/system32"),
-        )
-        fun complete(dir: File) = listOf("libarm64ecfex.dll", "libwow64fex.dll").all { dir.resolve(it).length() > 0 }
-        return selected.firstOrNull(::complete) ?: bundledFex(context, version) ?:
-            defaults.takeIf { version.isBlank() || version == DefaultVersion.FEXCORE }?.firstOrNull(::complete)
-    }
+    internal fun usesWowBox64(emulator: String?): Boolean =
+        !emulator.isNullOrBlank() && !emulator.trim().equals(Container.DEFAULT_EMULATOR, ignoreCase = true)
 
-    @Synchronized
-    private fun bundledFex(context: Context, version: String): File? {
-        if (!version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+~-]{0,79}"))) return null
-        val asset = "fexcore-$version.tzst"
-        if (asset !in context.assets.list("fexcore").orEmpty()) return null
-        val parent = context.filesDir.resolve("buran/fex-selected").apply { mkdirs() }
-        val output = parent.resolve("$version-${File(context.applicationInfo.sourceDir).lastModified()}")
-        if (output.isDirectory) return output
-        val staging = Files.createTempDirectory(parent.toPath(), ".fex-").toFile()
-        val names = setOf("libarm64ecfex.dll", "libwow64fex.dll")
-        try {
-            val ok = context.assets.open("fexcore/$asset").use {
-                TarCompressorUtils.extractWithoutLinks(TarCompressorUtils.Type.ZSTD, it, staging) { file, size ->
-                    staging.resolve(file.name).takeIf { dest -> file.name in names && size in 1..64L * 1024 * 1024 &&
-                        file.toPath().normalize() == dest.toPath() }
-                }
-            }
-            if (!ok || !names.all { staging.resolve(it).length() > 0 }) return null
-            Files.move(staging.toPath(), output.toPath(), ATOMIC_MOVE)
-            return output
-        } finally {
-            staging.deleteRecursively()
-        }
-    }
-
-    fun wowBox64(context: Context, container: Container?): File? {
-        if (container == null || container.emulator.isNullOrBlank() ||
-            container.emulator.equals(Container.DEFAULT_EMULATOR, ignoreCase = true)
-        ) return null
+    private fun wowBox64(context: Context, container: Container?): File? {
+        if (container == null || !usesWowBox64(container.emulator)) return null
         return BuranCpuPackages.wowBox64(context, container)
             ?: error(context.getString(R.string.buran_proton_wowbox_unavailable))
     }

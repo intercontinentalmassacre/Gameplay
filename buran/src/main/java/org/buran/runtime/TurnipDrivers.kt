@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,7 @@ internal object TurnipDrivers {
     private const val bundledId = "bundled"
     private const val bundledLibrary = "vulkan.ad07xx.so"
     private const val bundledTitle = "Встроенный Mesa Turnip 25.1.0 (Adreno 7xx)"
+    private const val wrapperManifest = "wrapper_icd.aarch64.json"
     private val importedId = Regex("zip-[0-9a-f]{64}")
     private var bundled: Driver? = null
 
@@ -39,16 +41,25 @@ internal object TurnipDrivers {
     fun bionicEnvironment(context: Context, graphics: Bundle?, systemFallback: Boolean = false,
                           hasNativeDxvk: Boolean = false): Map<String, String> {
         val driver = fromGameplay(context, graphics)
-        if (driver == null && !systemFallback) return emptyMap()
+        val wrapper = graphics?.getString("vulkanWrapperDirectory")?.let { value ->
+            val directory = File(value).canonicalFile
+            val root = context.buranFilesDir.resolve("vulkan-wrappers").canonicalFile
+            require(directory.parentFile == root && directory.isDirectory) {
+                "Пакет Vulkan wrapper недоступен"
+            }
+            directory
+        }
+        if (driver == null && wrapper == null && !systemFallback) return emptyMap()
         val image = context.filesDir.resolve("imagefs/usr")
         val libraries = image.resolve("lib")
         val icds = image.resolve("share/vulkan/icd.d")
         val freedreno = icds.resolve("freedreno_icd.aarch64.json")
         val direct = hasNativeDxvk && graphics?.getBoolean("directFreedreno") == true &&
-            graphics.getString("dxvkVersion").orEmpty().matches(Regex("[12]\\.[0-9][A-Za-z0-9.+_-]*")) &&
+            graphics.getString("dxvkVersion").orEmpty().matches(Regex("(?:async-)?[12]\\.[0-9][A-Za-z0-9.+_-]*")) &&
             freedreno.isFile && libraries.resolve("libvulkan_freedreno.so").isFile
-        val icd = if (direct) freedreno else icds.resolve("wrapper_icd.aarch64.json")
-        check(icd.isFile && (direct || libraries.resolve("libvulkan_wrapper.so").isFile)) {
+        val icd = if (direct) freedreno else (wrapper ?: icds).resolve(wrapperManifest)
+        val wrapperLibraries = wrapper ?: libraries
+        check(icd.isFile && (direct || wrapperLibraries.resolve("libvulkan_wrapper.so").isFile)) {
             "В ImageFS отсутствует Vulkan wrapper для установленного драйвера Gameplay"
         }
         return buildMap {
@@ -59,20 +70,37 @@ internal object TurnipDrivers {
                 put("MESA_VK_WSI_PRESENT_MODE", presentMode)
                 if (!direct && presentMode == "immediate") put("WRAPPER_MAX_IMAGE_COUNT", "1")
             }
-            if (graphics?.getBoolean("useDRI3", true) == false) put("MESA_VK_WSI_DEBUG", "sw")
+            val wsiDebug = graphics?.getString("wsiDebug").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
+            val flags = if (graphics?.getBoolean("useDRI3", true) == false) wsiDebug + "sw" else wsiDebug
+            if (flags.isNotEmpty()) put("MESA_VK_WSI_DEBUG", flags.distinct().joinToString(","))
             if (systemFallback) {
                 put("GALLIUM_DRIVER", "zink")
                 put("LIBGL_KOPPER_DISABLE", "true")
             }
-            if (!direct && driver != null) {
-                put("ADRENOTOOLS_DRIVER_PATH", driver.directory.path + "/")
-                put("ADRENOTOOLS_DRIVER_NAME", driver.libraryName)
-                put("ADRENOTOOLS_HOOKS_PATH", libraries.path)
-                Regex("""\bVulkan (1\.\d+\.\d+)\b""", RegexOption.IGNORE_CASE).find(driver.title)?.let {
-                    put("WRAPPER_VK_VERSION", it.groupValues[1])
+            if (!direct) {
+                graphics?.getString("wrapperExtensionBlacklist")?.let { put("WRAPPER_EXTENSION_BLACKLIST", it) }
+                val disablePresentWait = graphics?.getString("wrapperDisablePresentWait")
+                disablePresentWait?.let { put("WRAPPER_DISABLE_PRESENT_WAIT", it) }
+                // Wrapper-Leegao uses NO_PRESENT_WAIT for the same option.
+                val legacyPresentWait = graphics?.getString("wrapperNoPresentWait") ?: disablePresentWait?.takeIf { it == "1" }
+                legacyPresentWait?.let { put("NO_PRESENT_WAIT", it) }
+                if (driver != null) {
+                    put("ADRENOTOOLS_DRIVER_PATH", driver.directory.path + "/")
+                    put("ADRENOTOOLS_DRIVER_NAME", driver.libraryName)
+                    put("ADRENOTOOLS_HOOKS_PATH", wrapperLibraries.path)
+                    Regex("""\bVulkan (1\.\d+\.\d+)\b""", RegexOption.IGNORE_CASE).find(driver.title)?.let {
+                        put("WRAPPER_VK_VERSION", it.groupValues[1])
+                    }
                 }
             }
         }
+    }
+
+    fun wrapperLibraryPath(image: File, environment: Map<String, String>): String? {
+        val manifest = environment["VK_DRIVER_FILES"]?.let(::File) ?: return null
+        val directory = manifest.parentFile ?: return null
+        val root = image.parentFile?.resolve("buran/vulkan-wrappers")?.canonicalFile
+        return directory.path.takeIf { manifest.name == wrapperManifest && directory.parentFile == root }
     }
 
     @Synchronized
@@ -165,12 +193,12 @@ internal object TurnipDrivers {
 
     private fun <T> inStaging(context: Context, action: (File) -> T): T = withStoreLock(context) { parent ->
         // Every installer holds this same cross-process lock until its staging directory is removed.
-        parent.listFiles()?.filter { it.name.startsWith(".installing-") }?.forEach { it.deleteRecursively() }
+        parent.listFiles()?.filter { it.name.startsWith(".installing-") }?.forEach { it.deleteTreeNoFollow() }
         val staging = Files.createTempDirectory(parent.toPath(), ".installing-").toFile()
         try {
             action(staging)
         } finally {
-            staging.deleteRecursively()
+            staging.deleteTreeNoFollow()
         }
     }
 

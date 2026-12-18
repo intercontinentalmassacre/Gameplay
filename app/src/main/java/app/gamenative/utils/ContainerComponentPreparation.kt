@@ -2,6 +2,10 @@ package app.gamenative.utils
 
 import android.content.Context
 import app.gamenative.R
+import app.gamenative.service.SteamService
+import com.winlator.xenvironment.ImageFs
+import com.winlator.xenvironment.ImageFsInstaller
+import kotlinx.coroutines.coroutineScope
 import com.winlator.container.Container
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +40,29 @@ internal object ContainerComponentPreparation {
                 Timber.w(e, "Could not prefetch container components for %s", appId)
             }
         }
+    }
+
+    /** Both launchers use one active ImageFS and the same downloaded archive. */
+    suspend fun ensureImage(
+        context: Context,
+        container: Container,
+        onMessage: (String) -> Unit,
+        onProgress: (Float) -> Unit,
+    ): Boolean = installLock.withLock {
+        val variant = container.containerVariant
+        val image = ImageFs.find(context)
+        if (ImageFsInstaller.needsInstall(image, variant) && !SteamService.isImageFsInstallable(context, variant)) {
+            onMessage(context.getString(R.string.main_downloading_entry, "ImageFS"))
+            coroutineScope { SteamService.downloadImageFs(onProgress, this, variant, context).await() }
+            if (!SteamService.isImageFsInstallable(context, variant)) return@withLock false
+        }
+        onMessage(context.getString(
+            if (variant == Container.GLIBC) R.string.main_installing_glibc else R.string.main_installing_bionic,
+        ))
+        val installed = ImageFsInstaller.installIfNeededFuture(context, context.assets, container) { progress ->
+            onProgress(progress / 100f)
+        }.get()
+        installed && !ImageFsInstaller.needsInstall(image, variant)
     }
 
     suspend fun ensureInstalled(

@@ -84,4 +84,24 @@ class EnvRedactorTest {
         assertEquals("'a&b;\$HOME`x`'", EnvRedactor.shellQuote("a&b;\$HOME`x`"))
         assertEquals("'it'\\''s.exe'", EnvRedactor.shellQuote("it's.exe"))
     }
+    @Test
+    fun hostAndWebCredentialsAreMasked() {
+        val raw = arrayOf("STEAMHOST_ACCOUNT=private", "STEAMHOST_GAME_CMD=game.exe -password private",
+            "UBI_TICKET=private", "HOME=/home/user")
+        val env = EnvVars()
+        raw.forEach { env.put(it.substringBefore('='), it.substringAfter('=')) }
+        for (dump in listOf(EnvRedactor.redact(env), EnvRedactor.redact(raw))) {
+            assertFalse(dump.contains("private"))
+            assertTrue(dump.contains("HOME=/home/user"))
+        }
+        val url = "https://example.test/finish?code=private&lang=ru"
+        assertEquals(url.replace("private", "<redacted>"), EnvRedactor.redactText(url))
+    }
+
+    @Test
+    fun longJsonTicketsDoNotOverflowTheStack() {
+        val ticket = "private".repeat(8192)
+        val text = """{"ticket":"$ticket","sessionId":"private","scAuthToken":"private"}"""
+        assertFalse(EnvRedactor.redactText(text).contains("private"))
+    }
 }

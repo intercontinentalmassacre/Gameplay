@@ -53,9 +53,9 @@ object GraphicsDriverDownloader {
         val component = manifest.components.find { it.id == componentId }
             ?: return@withContext null
 
-        // Legacy variant: use bundled assets
-        if (!BuildConfig.MODERN_ANDROID) {
-            Timber.d("Legacy variant: Graphics driver $componentId will be extracted from bundled assets")
+        if (!BuildConfig.MODERN_ANDROID || (componentId.startsWith("wrapper") &&
+                "$componentId.tzst" in context.assets.list("graphics_driver").orEmpty())) {
+            Timber.d("Graphics driver $componentId will be extracted from bundled assets")
             return@withContext null
         }
 

@@ -119,8 +119,7 @@ if [[ ${BURAN_FEX_SKIP_SHIM:-0} != 1 ]]; then
         printf 'Set BURAN_FEX_CC to an aarch64-linux-android clang, or BURAN_FEX_SKIP_SHIM=1.\n' >&2
         exit 1
     fi
-    printf 'LIBC { global: realpath; local: *; };\n' > "$work/paths.map"
-    "$compiler" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,--version-script="$work/paths.map" \
+    "$compiler" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,--version-script="$root/fex/runtime-wine-paths.map" \
         -Wl,-soname,libburan_winepaths.so \
         "$root/fex/runtime-wine-paths.c" -ldl -o "$work/jniLibs/arm64-v8a/libburan_winepaths.so"
 fi

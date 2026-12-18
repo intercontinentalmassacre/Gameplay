@@ -12,6 +12,7 @@ data class MessageDialogState(
     val title: String? = null,
     val message: String? = null,
     val retryWithBuran: Boolean = false,
+    val skipCloudSync: Boolean = false,
 ) {
     companion object {
         val Saver = mapSaver(
@@ -25,6 +26,7 @@ data class MessageDialogState(
                     "title" to state.title,
                     "message" to state.message,
                     "retryWithBuran" to state.retryWithBuran,
+                    "skipCloudSync" to state.skipCloudSync,
                 )
             },
             restore = { savedMap ->
@@ -37,6 +39,7 @@ data class MessageDialogState(
                     title = savedMap["title"] as String?,
                     message = savedMap["message"] as String?,
                     retryWithBuran = savedMap["retryWithBuran"] as? Boolean ?: false,
+                    skipCloudSync = savedMap["skipCloudSync"] as? Boolean ?: false,
                 )
             },
         )

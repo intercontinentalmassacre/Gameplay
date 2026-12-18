@@ -1,5 +1,6 @@
 package app.gamenative.localgames
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -58,10 +59,10 @@ object LocalInstallerImporter {
             try {
                 copySource(context, sourceUri, destinationInstaller)
             } catch (error: CancellationException) {
-                destinationFolder.deleteRecursively()
+                destinationFolder.deleteTreeNoFollow()
                 throw error
             } catch (error: Exception) {
-                destinationFolder.deleteRecursively()
+                destinationFolder.deleteTreeNoFollow()
                 return@withContext ImportResult.Failed("Gameplay could not copy the installer", error)
             }
 
@@ -95,12 +96,12 @@ object LocalInstallerImporter {
         val inspection = runCatching {
             FileInputStream(installerFile).use(WindowsExecutableInspector::inspect)
         }.getOrElse { error ->
-            if (cleanupOnFailure) destinationFolder.deleteRecursively()
+            if (cleanupOnFailure) destinationFolder.deleteTreeNoFollow()
             return ImportResult.Failed("Gameplay could not inspect the installer", error)
         }
         val rejection = validateInstaller(installerType, inspection)
         if (rejection != null) {
-            if (cleanupOnFailure) destinationFolder.deleteRecursively()
+            if (cleanupOnFailure) destinationFolder.deleteTreeNoFollow()
             return ImportResult.Rejected(rejection)
         }
 

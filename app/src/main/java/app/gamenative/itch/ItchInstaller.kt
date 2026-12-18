@@ -1,5 +1,6 @@
 package app.gamenative.itch
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import app.gamenative.mods.ModArchiveExtractor
 import java.io.File
 import java.io.IOException
@@ -259,23 +260,23 @@ object ItchInstaller {
             throw IOException("Launch target is missing from the build: ${meta.launchTarget}")
         }
 
-        if (target.exists() && !target.deleteRecursively()) {
+        if (target.exists() && !target.deleteTreeNoFollow()) {
             throw IOException("Could not clear the old version folder: ${target.absolutePath}")
         }
         target.parentFile?.mkdirs()
         if (!gameRoot.renameTo(target)) {
             gameRoot.copyRecursively(target = target, overwrite = true)
-            gameRoot.deleteRecursively()
+            gameRoot.deleteTreeNoFollow()
         }
 
         // Re-validate after the move so a truncated copy can never be activated.
         if (!File(target, meta.launchTarget).isFile) {
-            target.deleteRecursively()
+            target.deleteTreeNoFollow()
             throw IOException("The extracted build is incomplete: launch target is missing")
         }
         val manifest = scanDelivery(target)
         if (manifest.files.isEmpty()) {
-            target.deleteRecursively()
+            target.deleteTreeNoFollow()
             throw IOException("The extracted build is empty")
         }
         val completed = meta.copy(
@@ -407,7 +408,7 @@ object ItchInstaller {
         val discarded = mutableListOf<String>()
 
         // 1. Drop scratch data from interrupted downloads/extractions.
-        layout.stagingRoot.listFiles()?.forEach { it.deleteRecursively() }
+        layout.stagingRoot.listFiles()?.forEach { it.deleteTreeNoFollow() }
 
         // 2. Drop version folders without completion metadata, but never the version
         // the state file still points at (a corrupt metadata file must not delete a
@@ -420,7 +421,7 @@ object ItchInstaller {
                 !completedIds.contains(dir.name) &&
                 !protectedVersions.contains(dir.name)
             ) {
-                dir.deleteRecursively()
+                dir.deleteTreeNoFollow()
                 discarded += dir.name
             }
         }
@@ -434,7 +435,7 @@ object ItchInstaller {
             when {
                 targetMeta == null -> {
                     if (!protectedVersions.contains(journal.targetVersionId)) {
-                        layout.versionDir(journal.targetVersionId).deleteRecursively()
+                        layout.versionDir(journal.targetVersionId).deleteTreeNoFollow()
                         discarded += journal.targetVersionId
                     }
                     clearJournal(layout)
@@ -563,7 +564,7 @@ object ItchInstaller {
     }
 
     fun deleteVersion(layout: ItchInstallLayout, versionId: String) {
-        layout.versionDir(versionId).deleteRecursively()
+        layout.versionDir(versionId).deleteTreeNoFollow()
         layout.metadataFile(versionId).delete()
     }
 
@@ -575,7 +576,7 @@ object ItchInstaller {
         }.toSet()
         val retained = keep + legacyVersions
         layout.versionsRoot.listFiles()?.forEach { dir ->
-            if (dir.isDirectory && !retained.contains(dir.name)) dir.deleteRecursively()
+            if (dir.isDirectory && !retained.contains(dir.name)) dir.deleteTreeNoFollow()
         }
         layout.metadataRoot.listFiles()?.forEach { file ->
             val id = file.name.removeSuffix(".json")
@@ -585,7 +586,7 @@ object ItchInstaller {
 
     /** Removes the whole install tree (uninstall). */
     fun uninstall(layout: ItchInstallLayout) {
-        layout.root.deleteRecursively()
+        layout.root.deleteTreeNoFollow()
     }
 
     fun readManifest(layout: ItchInstallLayout, versionId: String): ItchDeliveryManifest? =
@@ -637,31 +638,6 @@ object ItchArgCodec {
         return runCatching { ItchJson.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
     }
 
-    /**
-     * Formats launch arguments for a Windows command line. Arguments containing
-     * whitespace or quotes are quoted, and embedded quotes are escaped, so an
-     * `.itch.toml` action such as `args = ["--save-dir", "My Saves"]` survives.
-     */
     fun toWindowsCommandLine(args: List<String>): String =
-        args.joinToString(" ") { argument ->
-            val needsQuotes = argument.isEmpty() || argument.startsWith('\'') || argument.endsWith('\\') ||
-                argument.any { it.isWhitespace() || it == '"' }
-            if (!needsQuotes) return@joinToString argument
-            buildString {
-                append('"')
-                var backslashes = 0
-                for (ch in argument) {
-                    if (ch == '\\') {
-                        backslashes++
-                        continue
-                    }
-                    // Before a literal quote, double the backslashes and escape the quote itself.
-                    repeat(if (ch == '"') 2 * backslashes + 1 else backslashes) { append('\\') }
-                    backslashes = 0
-                    append(ch)
-                }
-                repeat(2 * backslashes) { append('\\') }
-                append('"')
-            }
-        }
+        app.gamenative.launch.WindowsCommandLine.format(args)
 }

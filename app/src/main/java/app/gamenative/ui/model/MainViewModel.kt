@@ -32,6 +32,7 @@ import java.util.EnumSet
 import app.gamenative.service.ActiveGameRegistry
 import app.gamenative.service.SteamService
 import app.gamenative.service.ExitCloudSyncQueue
+import app.gamenative.service.SaveUploadJob
 import app.gamenative.service.amazon.AmazonService
 import app.gamenative.service.epic.EpicCloudSavesManager
 import app.gamenative.service.epic.EpicService
@@ -183,6 +184,12 @@ class MainViewModel @Inject constructor(
         buranSteamOperationId = null
         buranSteamHost = null
         setBuranLaunch(null)
+        if (appId?.startsWith("STEAM_") == true) {
+            val id = ContainerUtils.extractGameIdFromContainerId(appId)
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { app.gamenative.service.ubisoft.UbisoftLaunchSupport.finish(context.applicationContext, id) }
+            }
+        }
         if (appId == null || (cloudSession == null && steamHost == null)) {
             operationId?.let { SteamService.endBuranOperation(it) }
             return
@@ -198,6 +205,9 @@ class MainViewModel @Inject constructor(
                 Timber.tag("Exit").w("Buran Steam client host cleanup failed: %s", error.javaClass.simpleName)
             }
             if (cloudSession == null) return@start
+            val pendingEntry = SaveUploadJob.remember(appContext, appId, cloudSession.accountId.toString(), cloudSession.prefixToPath.identity)
+            if (!app.gamenative.NetworkMonitor.hasInternet.value &&
+                !ExitCloudSyncQueue.process.waitForConnection(appId, app.gamenative.NetworkMonitor.hasInternet)) return@start
             repeat(2) { attempt ->
                 // Steam can stop reporting the current user during a brief reconnect.
                 val loggedInAccount = withTimeoutOrNull(20_000L) {
@@ -216,6 +226,7 @@ class MainViewModel @Inject constructor(
                         ).await()
                     ) {
                         BuranCloudPaths.clearPendingExit(appContext, appId, cloudSession.accountId, cloudSession.prefixToPath)
+                        SaveUploadJob.clear(appContext, appId, pendingEntry)
                         return@start
                     }
                 } catch (error: CancellationException) {
@@ -968,12 +979,22 @@ class MainViewModel @Inject constructor(
                 val gameSource = ContainerUtils.extractGameSourceFromContainerId(appId)
                 Timber.tag("Exit").i("Got game id: $gameId")
                 ActiveGameRegistry.clearIfMatches(gameId)
+                if (gameSource == GameSource.STEAM) {
+                    runCatching { app.gamenative.service.ubisoft.UbisoftLaunchSupport.finish(context.applicationContext, gameId) }
+                }
                 val offline = isOffline.value
                 val appContext = context.applicationContext
                 if (gameSource == GameSource.STEAM || gameSource == GameSource.GOG || gameSource == GameSource.EPIC) {
-                    ExitCloudSyncQueue.process.start(appId) {
-                        handleExitCloudSync(appContext, appId, gameId, gameSource, offline)
-                    }.join()
+                    val deferred = !app.gamenative.NetworkMonitor.hasInternet.value
+                    val job = ExitCloudSyncQueue.process.start(appId) {
+                        if (deferred && !ContainerUtils.isLocalSavesOnly(appContext, appId)) {
+                            val owner = SaveUploadJob.owner(appContext, gameSource) ?: return@start
+                            SaveUploadJob.remember(appContext, appId, owner)
+                        } else {
+                            handleExitCloudSync(appContext, appId, gameId, gameSource, offline)
+                        }
+                    }
+                    if (!deferred) job.join()
                 } else {
                     SteamService.notifyRunningProcesses()
                 }

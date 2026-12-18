@@ -85,32 +85,34 @@ internal object GamescopeRuntime {
         }
     }
 
+    private fun x11(process: Process) = sessions[process]?.x11 ?: NativeGamescopeRuntime.x11(process)
+
     fun awaitX11(context: Context, process: Process, wineDrawsDesktopFrames: Boolean): Map<String, String> {
-        val session = checkNotNull(sessions[process]) { "Сессия Gamescope не запущена" }
+        val session = checkNotNull(x11(process)) { "Сессия Gamescope не запущена" }
         return try {
-            session.x11.awaitX11(process, wineDrawsDesktopFrames)
+            session.awaitX11(process, wineDrawsDesktopFrames, NativeGamescopeRuntime.owns(process))
         } catch (error: Exception) {
             throw IllegalStateException("Gamescope не открыл Xwayland. Журнал ${log(context).name}", error)
         }
     }
 
     fun watchGameWindow(
-        process: Process, x11: Map<String, String>, executable: String, desktop: Boolean = false
+        process: Process, x11: Map<String, String>, identity: GameWindowIdentity, desktop: Boolean
     ): GamescopeGameWindow? {
-        val session = sessions[process] ?: return null
-        return session.x11.watchGameWindow(x11.getValue("BURAN_X11_SOCKET"), executable, desktop)
+        val session = x11(process) ?: return null
+        return session.watchGameWindow(x11.getValue("BURAN_X11_SOCKET"), identity, desktop)
     }
 
     fun setFpsLimit(process: Process, x11: Map<String, String>, fps: Int) {
-        val session = sessions[process] ?: return
-        session.x11.setFpsLimit(x11.getValue("BURAN_X11_SOCKET"), fps)
+        val session = x11(process) ?: return
+        session.setFpsLimit(x11.getValue("BURAN_X11_SOCKET"), fps)
     }
 
     fun watchPresentFrames(
-        process: Process, x11: Map<String, String>, executable: String, desktop: Boolean,
+        process: Process, x11: Map<String, String>, identity: GameWindowIdentity, desktop: Boolean,
     ): GamescopePresentFrames? {
-        val session = sessions[process] ?: return null
-        return session.x11.watchPresentFrames(x11.getValue("BURAN_X11_SOCKET"), executable, desktop)
+        val session = x11(process) ?: return null
+        return session.watchPresentFrames(x11.getValue("BURAN_X11_SOCKET"), identity, desktop)
     }
 
     fun stop(process: Process) {

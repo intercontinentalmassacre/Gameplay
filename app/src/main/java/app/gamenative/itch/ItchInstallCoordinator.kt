@@ -1,5 +1,6 @@
 package app.gamenative.itch
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import app.gamenative.data.ItchGame
 import app.gamenative.localgames.InstallationSession
@@ -246,11 +247,11 @@ class ItchInstallCoordinator @Inject constructor(
             )
             repository.recordError(gameId, null)
             archive.delete()
-            staging.deleteRecursively()
+            staging.deleteTreeNoFollow()
             Result.success(meta)
         } catch (error: Exception) {
             // Never touch the active version on failure: only scratch data goes away.
-            staging.deleteRecursively()
+            staging.deleteTreeNoFollow()
             repository.recordError(gameId, error.message ?: "Installation failed")
             Result.failure(error)
         }
@@ -400,7 +401,7 @@ class ItchInstallCoordinator @Inject constructor(
                     container.saveData()
                 }
             }
-            ItchPaths.installerDir(context, gameId).deleteRecursively()
+            ItchPaths.installerDir(context, gameId).deleteTreeNoFollow()
             clearPendingInstaller(gameId)
             preparedInstallers.remove(gameId)
             repository.markUninstalled(gameId)

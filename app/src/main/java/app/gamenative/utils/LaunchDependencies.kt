@@ -22,6 +22,7 @@ class LaunchDependencies {
     companion object {
         private val launchDependencies: List<LaunchDependency> = listOf(
             BionicDefaultProtonDependency,
+            app.gamenative.utils.launchdependencies.HybridX64FilesDependency,
             GogScriptInterpreterDependency,
             EpicOverlayDependency,
             BionicSteamAssetsDependency,

@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.app.Activity
 import android.app.ActivityOptions
 import android.app.Application
@@ -29,6 +30,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import org.buran.runtime.display.GamescopeGameWindow
+import org.buran.runtime.display.GameWindowIdentity
 import org.buran.runtime.display.StandaloneMouse
 import org.buran.runtime.display.GamescopeHostView
 import org.buran.runtime.display.GamescopeRuntime
@@ -73,6 +75,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     private var menuAvailable = false
     @Volatile private var menuOpen = false
     @Volatile private var guestPaused = false
+    private val sessionGuard = GamescopeSessionGuard()
     private var session: Thread? = null
     private val sessionSignal = Any()
     private var cleaningUp = false
@@ -99,6 +102,8 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     private var restartRequested = false
     @Volatile private var hostFailure: Throwable? = null
 
+    private var steamKeyboard: java.io.Closeable? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
@@ -124,6 +129,12 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
             return
         }
         ownsProcess = true
+        if (isBuranEmbedded && intent.getBundleExtra(BionicSteamRuntime.EXTRA)
+                ?.getBundle("buranGraphics")?.getBinder("headlessSteam") != null) {
+            steamKeyboard = Class.forName("app.gamenative.service.SteamGameKeyboard")
+                .getMethod("watch", android.app.Activity::class.java, Runnable::class.java)
+                .invoke(null, this, Runnable { requestControllerKeyboard() }) as java.io.Closeable
+        }
         if (isBuranEmbedded) {
             gameId?.let { id ->
                 val savedMode = buranPreferences("game-scaling", MODE_PRIVATE).getString(id, null)
@@ -257,16 +268,12 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 }
                 compositor = process
                 if (closing || stopRequested || hostFailure != null) return@thread
-                val x11 = if (nativeLoader) {
-                    NativeGamescopeRuntime.awaitX11(process)
-                } else {
-                    GamescopeRuntime.awaitX11(
-                        applicationContext, process,
-                        wineDrawsDesktopFrames = desktop && (bionicSteam != null || engine == WindowsEngine.FEX) && !dxvkCheck,
-                    )
-                }
+                val x11 = GamescopeRuntime.awaitX11(
+                    applicationContext, process,
+                    wineDrawsDesktopFrames = desktop && (bionicSteam != null || engine == WindowsEngine.FEX) && !dxvkCheck,
+                )
                 if (closing || stopRequested || hostFailure != null) return@thread
-                if (game != null && !dxvkCheck && bionicSteam == null) {
+                if (game != null && !dxvkCheck && (bionicSteam == null || nativeLoader)) {
                     gameExit = File.createTempFile("buran-exit-", ".bin", File(x11.getValue("XAUTHORITY")).parentFile!!)
                 }
                 val audioSocket = if (gameDxvk && game != null) {
@@ -312,10 +319,16 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                         }
                     }
                 }
-                val gameExecutable = game?.let { intent.getStringExtra(windowExecutableExtra) ?: it.exe }
-                gameWindow = gameExecutable?.let { executable ->
+                val gameIdentity = game?.let {
+                    GameWindowIdentity(
+                        intent.getStringExtra(windowExecutableExtra) ?: it.exe,
+                        external?.directory ?: it.directory(applicationContext),
+                        intent.getStringArrayListExtra(GAMEPLAY_LAUNCHER_TARGETS).orEmpty(),
+                    )
+                }
+                gameWindow = gameIdentity?.let { identity ->
                     try {
-                        GamescopeRuntime.watchGameWindow(process, x11, executable, desktop)
+                        GamescopeRuntime.watchGameWindow(process, x11, identity, desktop)
                     } catch (error: Exception) {
                         Log.w("BuranWindow", "Could not monitor game window", error)
                         null
@@ -336,9 +349,11 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 }
                 if (desktop) showDependencyInput()
                 if (closing || stopRequested || hostFailure != null) return@thread
+                val graphics = intent.getBundleExtra(DxvkComponents.EXTRA)
+                val resolveDxvk = gameDxvk || game != null && engine == WindowsEngine.FEX
                 val guest = if (nativeSteam != null) {
                     nativeSteam.start(
-                        applicationContext, checkNotNull(external), display, gameArguments, dependencies,
+                        applicationContext, checkNotNull(external), display, gameArguments, dependencies, exitMarker = gameExit,
                         onDependencyInstalling = ::showDependencyInput,
                         isCancelled = { closing || stopRequested || hostFailure != null },
                         onShaderPrewarm = ::showShaderPrewarm,
@@ -349,13 +364,12 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                         desktop, requiresMono, gameDxvk, gameArguments, external = external, desktopExit = gameExit,
                         containerState = containerState,
                         cpu = cpu,
-                        installedDxvk = if (gameDxvk) {
-                            DxvkComponents.resolve(applicationContext, intent.getBundleExtra(DxvkComponents.EXTRA))
+                        installedDxvk = if (resolveDxvk) {
+                            DxvkComponents.resolve(applicationContext, graphics)
                         } else null,
-                        dxvkEnvironment = if (gameDxvk) {
-                            DxvkComponents.environment(intent.getBundleExtra(DxvkComponents.EXTRA))
-                        } else emptyMap(),
-                        fossilize = gameDxvk && intent.getBundleExtra(DxvkComponents.EXTRA)?.getBoolean("fossilizeEnabled") == true,
+                        dxvkEnvironment = if (resolveDxvk) DxvkComponents.environment(graphics) else emptyMap(),
+                        graphics = graphics,
+                        fossilize = gameDxvk && graphics?.getBoolean("fossilizeEnabled") == true,
                         dependencies = dependencies,
                         dependencyProgress = dependencyProgress,
                         onDependencyInstalling = ::showDependencyInput,
@@ -416,9 +430,9 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     val measureFps = demand != FpsDemand.NONE
                     if (measureFps != measuringFps) {
                         measuringFps = measureFps
-                        if (measureFps && gameExecutable != null) {
+                        if (measureFps && gameIdentity != null) {
                             fpsTelemetry = runCatching {
-                                GamescopeRuntime.watchPresentFrames(process, x11, gameExecutable, desktop)
+                                GamescopeRuntime.watchPresentFrames(process, x11, gameIdentity, desktop)
                             }.onFailure { Log.w("BuranHud", "Could not subscribe to game presentations", it) }.getOrNull()
                         } else {
                             runCatching { fpsTelemetry?.close() }
@@ -499,7 +513,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 val wineCode = guest.exitValue()
                 val marker = gameExit
                 val log = File(buranFilesDir, when {
-                    bionicSteam != null -> "bionic-steam-stderr.txt"
+                    bionicSteam != null -> bionicSteam.stderrName
                     dxvkCheck || gameDxvk -> "dxvk-stderr.txt"
                     else -> "window-stderr.txt"
                 })
@@ -542,8 +556,15 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                     Thread.interrupted()
                 }
                 runCatching { gameWindow?.close() }
-                audio?.close()
-                mangoHud?.close()
+                runCatching { audio?.close() }.onFailure { Log.w("BuranGamescope", "Audio cleanup failed", it) }
+                runCatching { mangoHud?.close() }.onFailure { Log.w("BuranGamescope", "HUD cleanup failed", it) }
+                fun releaseDisplay() {
+                    val displayProcess = compositor ?: return
+                    compositor = null
+                    if (!sessionGuard.stopDisplay { GamescopeRuntime.stop(displayProcess) }) {
+                        Log.w("BuranGamescope", "Compositor shutdown timed out")
+                    }
+                }
                 try {
                     wine?.let { guest ->
                         val nativeSteam = bionicSteam
@@ -552,17 +573,15 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                             engine == WindowsEngine.FEX && containerState != null ->
                                 WindowsProbe.stopGame(applicationContext, containerState, guest)
                             gameId == null -> engine.stop(guest)
-                            else -> BoxRuntime.stop(guest) {
-                                compositor?.let(GamescopeRuntime::stop)
-                                compositor = null
-                            }
+                            else -> BoxRuntime.stop(guest, ::releaseDisplay)
                         }
                     }
                 } catch (error: Exception) {
                     failure = error
                 } finally {
+                    sessionGuard.guestStopped = wine?.isAlive != true
                     try {
-                        compositor?.let(GamescopeRuntime::stop)
+                        releaseDisplay()
                     } catch (error: Exception) {
                         if (failure == null) failure = error
                     }
@@ -1070,6 +1089,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        steamKeyboard?.close()
         closing = true
         gamepadMenuShortcut.cancel()
         closeGameplayInput()
@@ -1088,9 +1108,10 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 val worker = session
                 val runtimeDir = if (::host.isInitialized) host.runtimeDirectory else null
                 thread(name = "Buran Gamescope shutdown") {
-                    worker?.join()
+                    val clean = sessionGuard.awaitShutdown(worker)
                     try {
-                        runtimeDir?.deleteRecursively()
+                        if (clean) runtimeDir?.deleteTreeNoFollow()
+                        else Log.w("BuranGamescope", "Preserving runtime files after incomplete shutdown")
                     } finally {
                         // The native compositor has process lifetime, and exit releases the launch lock.
                         AndroidProcess.killProcess(AndroidProcess.myPid())
@@ -1159,7 +1180,7 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 return
             }
             val selectedEngine = if (dxvkCheck) WindowsEngine.BOX64 else engine
-            if (launchGame != null && launchGame.bits != selectedEngine.bits) {
+            if (launchGame != null && !selectedEngine.supportsGame(launchGame.bits)) {
                 Toast.makeText(activity, "Для ${launchGame.exe} выберите транслятор ${launchGame.bits} бит", Toast.LENGTH_LONG).show()
                 return
             }
@@ -1202,25 +1223,23 @@ class GamescopeActivity : BuranActivity(), SurfaceHolder.Callback {
                 onLaunchRejected("Gamescope ещё завершает предыдущую сессию")
                 return
             }
-            if (canStart(activity)) {
-                startActivity(request)
-                return
-            }
             launchPending = true
             val context = activity.applicationContext
             thread(name = "Buran Gamescope launch") {
-                val deadline = SystemClock.elapsedRealtime() + 12_000L
-                var ready: Boolean
-                do {
-                    Thread.sleep(100)
-                    ready = canStart(context)
-                } while (!ready && SystemClock.elapsedRealtime() < deadline)
+                val ready = runCatching {
+                    GamescopeSessionGuard.waitForLease(12_000) { canStart(context) }
+                }
                 activity.runOnUiThread {
                     launchPending = false
-                    if (!activity.isDestroyed && !activity.isFinishing) {
-                        if (ready && readyToDispatch()) startActivity(request)
-                        else onLaunchRejected("Gamescope ещё завершает предыдущую сессию")
-                    }
+                    if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                    ready.onFailure { Log.w("BuranGamescope", "Launch lock unavailable", it) }
+                    if (ready.getOrDefault(false) && readyToDispatch()) {
+                        try {
+                            startActivity(request)
+                        } catch (error: Exception) {
+                            onLaunchRejected(error.localizedMessage ?: "Gamescope launch failed")
+                        }
+                    } else onLaunchRejected("Gamescope ещё завершает предыдущую сессию")
                 }
             }
         }

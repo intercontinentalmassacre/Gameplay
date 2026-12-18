@@ -11,6 +11,10 @@ EXPORTS
     TerminateProcess@8
     WaitForSingleObject@8
     GetExitCodeProcess@8
+    OpenProcess@12
+    QueryFullProcessImageNameW@16
+    lstrcmpiW@8
+    IsProcessInJob@12
     Sleep@4
     CreateFileW@28
     WriteFile@20

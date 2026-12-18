@@ -60,6 +60,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
@@ -836,16 +837,22 @@ object SteamAutoCloud {
             val cachedFileList = steamInstance.fileChangeListsDao.getByAppId(appInfo.id)
             val cacheIsAbsentOrEmpty = cachedFileList == null || cachedFileList.userFileInfo.isEmpty()
             val changeNumber = if (!cacheIsAbsentOrEmpty && localAppChangeNumber >= 0) localAppChangeNumber else 0L
-            requireExpectedAccount()
-            val changeList = steamCloud.getAppFileListChange(appInfo.id, changeNumber).await()
-            requireExpectedAccount()
-            // A changed counter needs a full inventory to distinguish unchanged files from deletions.
-            val needsFullList = changeList.currentChangeNumber < changeNumber ||
-                (changeList.isOnlyDelta && changeList.currentChangeNumber != changeNumber)
-            val appFileListChange = if (needsFullList && changeNumber != 0L) {
-                steamCloud.getAppFileListChange(appInfo.id, 0L).await()
-            } else {
-                changeList
+            // Both metadata reads share one timeout. An incomplete list cannot be used to infer deletions.
+            val (appFileListChange, needsFullList) = withTimeoutOrNull(SteamService.requestTimeout) {
+                requireExpectedAccount()
+                val changeList = steamCloud.getAppFileListChange(appInfo.id, changeNumber).await()
+                requireExpectedAccount()
+                val needsFullList = changeList.currentChangeNumber < changeNumber ||
+                    (changeList.isOnlyDelta && changeList.currentChangeNumber != changeNumber)
+                val fileList = if (needsFullList && changeNumber != 0L) {
+                    steamCloud.getAppFileListChange(appInfo.id, 0L).await()
+                } else {
+                    changeList
+                }
+                fileList to needsFullList
+            } ?: run {
+                Timber.w("Timed out retrieving the Steam Cloud save list for app %d", appInfo.id)
+                return@async PostSyncInfo(SyncResult.DownloadFail)
             }
             requireExpectedAccount()
             if (needsFullList && appFileListChange.isOnlyDelta) {

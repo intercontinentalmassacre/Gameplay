@@ -247,21 +247,34 @@ public class AdrenotoolsManager {
                 header[16] == 3 && header[17] == 0 && (header[18] & 0xff) == 183 && header[19] == 0;
     }
 
-    public boolean setDriverById(EnvVars envVars, ImageFs imagefs, String adrenotoolsDriverId) {
-        if (!isSafeFileName(adrenotoolsDriverId) || SYSTEM_DRIVER_ID.equalsIgnoreCase(adrenotoolsDriverId)) return false;
+    public File prepareDriverDirectory(String adrenotoolsDriverId) {
+        if (!isSafeFileName(adrenotoolsDriverId) || SYSTEM_DRIVER_ID.equalsIgnoreCase(adrenotoolsDriverId)) return null;
         File driverDir = new File(adrenotoolsContentDir, adrenotoolsDriverId);
+        try {
+            if (!adrenotoolsContentDir.getCanonicalFile().equals(driverDir.getCanonicalFile().getParentFile())) {
+                return null;
+            }
+        } catch (IOException e) {
+            return null;
+        }
         String libraryName = getLibraryName(adrenotoolsDriverId);
         if (!isUsableDriverLibrary(driverDir, libraryName)) {
             String asset = "graphics_driver/adrenotools-" + adrenotoolsDriverId + ".tzst";
-            if (!isFromResources(asset) || !extractDriverFromResources(adrenotoolsDriverId)) return false;
+            if (!isFromResources(asset) || !extractDriverFromResources(adrenotoolsDriverId)) return null;
             libraryName = getLibraryName(adrenotoolsDriverId);
-            if (!isUsableDriverLibrary(driverDir, libraryName)) return false;
+            if (!isUsableDriverLibrary(driverDir, libraryName)) return null;
         }
+        return driverDir;
+    }
+
+    public boolean setDriverById(EnvVars envVars, ImageFs imagefs, String adrenotoolsDriverId) {
+        File driverDir = prepareDriverDirectory(adrenotoolsDriverId);
+        if (driverDir == null) return false;
 
         String driverPath = driverDir.getAbsolutePath() + "/";
         envVars.put("ADRENOTOOLS_DRIVER_PATH", driverPath);
         envVars.put("ADRENOTOOLS_HOOKS_PATH", imagefs.getLibDir());
-        envVars.put("ADRENOTOOLS_DRIVER_NAME", libraryName);
+        envVars.put("ADRENOTOOLS_DRIVER_NAME", getLibraryName(adrenotoolsDriverId));
         if (adrenotoolsDriverId.contains("v762") && GPUInformation.getVersion(mContext).contains("512.530")) {
             Log.d("AdrenotoolsManager", "Patching v762 driver for stock v530");
             FileUtils.writeToBinaryFile(driverPath + "notadreno_utils.so", 0x2680, 3);
@@ -275,7 +288,8 @@ public class AdrenotoolsManager {
     private static boolean isUsableDriverLibrary(File driverDir, String libraryName) {
         if (!isSafeFileName(libraryName)) return false;
         try {
-            return isArm64SharedLibrary(new File(driverDir, libraryName));
+            File library = new File(driverDir, libraryName).getCanonicalFile();
+            return driverDir.getCanonicalFile().equals(library.getParentFile()) && isArm64SharedLibrary(library);
         } catch (IOException e) {
             return false;
         }

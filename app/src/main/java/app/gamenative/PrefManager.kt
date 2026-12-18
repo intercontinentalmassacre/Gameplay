@@ -1517,6 +1517,13 @@ object PrefManager {
         }
 
     private val USE_EXTERNAL_STORAGE = booleanPreferencesKey("use_external_storage")
+    suspend fun setGameInstallRoot(externalRoot: String?) {
+        updatePreferences {
+            it[USE_EXTERNAL_STORAGE] = externalRoot != null
+            it[EXTERNAL_STORAGE_PATH] = externalRoot.orEmpty()
+        }
+    }
+
     var useExternalStorage: Boolean
         get() = getPref(USE_EXTERNAL_STORAGE, false)
         set(value) {

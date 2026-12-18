@@ -100,7 +100,8 @@ object CustomGameContainerCoordinator {
             if (inspection.kind == ExecutableKind.ARM64_APPIMAGE) {
                 ContainerUtils.prepareAppImageContainer(context, libraryItem.appId, root, executablePath)
             } else {
-                val container = ContainerUtils.getOrCreateContainer(context, libraryItem.appId)
+                // The card chooses the runtime. Provision its prefix on Play, as the container editor does.
+                val container = ContainerUtils.getOrCreateContainer(context, libraryItem.appId, installWinePrefix = false)
                 container.executablePath = executablePath
                 container.saveData()
             }

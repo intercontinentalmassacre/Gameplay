@@ -1,5 +1,6 @@
 package app.gamenative.utils
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
@@ -16,6 +17,8 @@ import app.gamenative.enums.SteamRealm
 import app.gamenative.events.SteamEvent
 import app.gamenative.gamefixes.withDragonsDogma2LaunchFix
 import app.gamenative.service.SteamService
+import app.gamenative.launch.BaseAppResolver
+import app.gamenative.localgames.BuranPrivatePrefixFiles
 import app.gamenative.service.SteamService.Companion.getAppDirName
 import app.gamenative.service.SteamService.Companion.getAppInfoOf
 import app.gamenative.ui.STEAM_EMULATOR_ARCHIVE
@@ -95,12 +98,16 @@ object SteamUtils {
     // disconnect listener ignores non-terminal events on purpose: SteamService.reconnect()
     // emits Disconnected(isTerminal=false) before each retry, and a wifi blip mid-login should
     // resolve via the eventual LogonEnded(Success), not bail the wait.
-    suspend fun awaitSteamLogin(timeoutMs: Long = STEAM_LOGIN_AWAIT_MS): Boolean {
+    suspend fun awaitSteamLogin(
+        timeoutMs: Long = STEAM_LOGIN_AWAIT_MS,
+        retrySavedSession: Boolean = false,
+        requestConnection: () -> Unit = {},
+    ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         val onLogon: (SteamEvent.LogonEnded) -> Unit = { e ->
             when (e.loginResult) {
                 LoginResult.Success -> deferred.complete(true)
-                LoginResult.Failed -> deferred.complete(false)
+                LoginResult.Failed -> if (!retrySavedSession || !hasStoredCredentials()) deferred.complete(false) else Unit
                 else -> Unit
             }
         }
@@ -112,7 +119,8 @@ object SteamUtils {
         try {
             // register-then-check: a flag check before registration would race events
             // fired in the gap.
-            if (SteamService.isLoggedIn) return true
+            if (SteamService.isLoggedIn && SteamService.isConnected) return true
+            requestConnection()
             return withTimeoutOrNull(timeoutMs) { deferred.await() } ?: false
         } finally {
             PluviaApp.events.off<SteamEvent.LogonEnded, Unit>(onLogon)
@@ -387,7 +395,7 @@ object SteamUtils {
         // Delete extra_dlls folder before extraction to prevent conflicts
         val extraDllDir = File(container.getRootDir(), ".wine/drive_c/Program Files (x86)/Steam/extra_dlls")
         if (extraDllDir.exists()) {
-            extraDllDir.deleteRecursively()
+            extraDllDir.deleteTreeNoFollow()
             Timber.i("Deleted extra_dlls directory before extraction for appId: $steamAppId")
         }
 
@@ -469,7 +477,7 @@ object SteamUtils {
 
         val extraDllDir = File(imageFs.wineprefix, "drive_c/Program Files (x86)/Steam/extra_dlls")
         if (extraDllDir.exists()) {
-            extraDllDir.deleteRecursively()
+            extraDllDir.deleteTreeNoFollow()
         }
 
         Timber.i("Finished restoreSteamclientFiles for appId: $steamAppId. Restored $restoredCount file(s)")
@@ -744,10 +752,65 @@ object SteamUtils {
         }
     }
 
-    /**
-     * Creates a Steam ACF (Application Cache File) manifest for the given app
-     * This allows real Steam to detect the game as installed
-     */
+    /** Only remove a link and manifest we created, if both still point to the recorded install. */
+    @Synchronized
+    internal fun linkBaseGame(steamAppId: Int, common: File): Pair<Int, String>? {
+        val app = SteamService.getAppInfoOf(steamAppId) ?: return null
+        val baseId = BaseAppResolver.baseAppToLink(
+            app, { SteamService.getAppInfoOf(it) }, { SteamService.isAppInstalled(it) },
+        )
+        val record = File(common.parentFile, ".gameplay-base-$steamAppId")
+        val previous = if (record.isFile && !Files.isSymbolicLink(record.toPath()) && record.length() < 8192)
+            record.readLines() else emptyList()
+        fun cleanup(keepName: String? = null) {
+            if (previous.size != 4) return
+            val oldId = previous[0].toIntOrNull() ?: return
+            val oldName = previous[1]
+            if (oldId == steamAppId || !SteamService.isSafeAppDirName(oldName) || File(oldName).name != oldName) return
+            if (oldName != keepName && oldName != File(SteamService.getAppDirPath(steamAppId)).name) {
+                BuranPrivatePrefixFiles.removeManagedLink(File(common, oldName), File(previous[2]))
+            }
+            val oldManifest = File(common.parentFile, "appmanifest_$oldId.acf")
+            if (oldManifest.isFile && !Files.isSymbolicLink(oldManifest.toPath()) &&
+                UpdateInstaller.sha256(oldManifest) == previous[3]) oldManifest.delete()
+            record.delete()
+        }
+        if (baseId == null) {
+            cleanup()
+            return null
+        }
+        val base = SteamService.getAppInfoOf(baseId) ?: return null
+        val dir = File(SteamService.getAppDirPath(baseId))
+        if (!dir.isDirectory || !SteamService.isSafeAppDirName(dir.name)) return null
+        val name = base.config.installDir.takeIf { SteamService.isSafeAppDirName(it) && File(it).name == it && !it.contains('\\') } ?: dir.name
+        if (name.equals(File(SteamService.getAppDirPath(steamAppId)).name, true)) return null
+        val link = File(common, name)
+        if (!Files.isSymbolicLink(link.toPath()) && link.exists()) return null
+        common.mkdirs()
+        if (previous.take(3) != listOf(baseId.toString(), name, dir.canonicalPath)) cleanup(name)
+        val newLink = !Files.isSymbolicLink(link.toPath())
+        BuranPrivatePrefixFiles.replaceManagedLink(link, dir)
+        val manifest = File(common.parentFile, "appmanifest_$baseId.acf")
+        if (!manifest.exists() && !Files.isSymbolicLink(manifest.toPath())) {
+            val text = """
+                "AppState"
+                {
+                    "appid" "$baseId"
+                    "name" "${escapeString(base.name)}"
+                    "installdir" "${escapeString(name)}"
+                    "StateFlags" "4"
+                    "buildid" "${base.branches["public"]?.buildId ?: 0L}"
+                }
+            """.trimIndent()
+            Files.write(manifest.toPath(), text.toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
+            if (newLink && !record.exists() && !Files.isSymbolicLink(record.toPath())) {
+                Files.write(record.toPath(), listOf(baseId.toString(), name, dir.canonicalPath, UpdateInstaller.sha256(manifest)),
+                    java.nio.file.StandardOpenOption.CREATE_NEW)
+            }
+        }
+        return baseId to name
+    }
+
     private fun createAppManifest(context: Context, steamAppId: Int) {
         try {
             Timber.i("Attempting to createAppManifest for appId: $steamAppId")
@@ -783,6 +846,7 @@ object SteamUtils {
                 Timber.i("Created symlink from ${steamGameLink.absolutePath} to ${gameDir.absolutePath}")
             }
 
+            linkBaseGame(steamAppId, commonDir)
             val installedBranch = SteamService.getInstalledApp(steamAppId)?.branch ?: "public"
             val buildId = (appInfo.branches[installedBranch] ?: appInfo.branches["public"])?.buildId ?: 0L
             val downloadableDepots = SteamService.getDownloadableDepots(steamAppId)
@@ -1159,7 +1223,7 @@ object SteamUtils {
             }
 
         if (!migrationFailed) {
-            gseDir.deleteRecursively()
+            gseDir.deleteTreeNoFollow()
         }
 
         Timber.tag("migrateGSESavesToSteamUserdata").i("Migration completed for appId=$appId. Migrated $migratedCount file(s)")
@@ -1277,6 +1341,10 @@ object SteamUtils {
                 appendLine()
                 appendLine("[app::paths]")
                 appendLine("$steamAppId=./steamapps/common/$actualInstallDir")
+                val common = File(container.rootDir, ".wine/drive_c/Program Files (x86)/Steam/steamapps/common")
+                linkBaseGame(steamAppId, common)?.let { (id, name) ->
+                    appendLine("$id=C:\\Program Files (x86)\\Steam\\steamapps\\common\\$name")
+                }
 
                 // Setup for cloud save
                 appendLine()
@@ -1315,7 +1383,7 @@ object SteamUtils {
         } else {
             runCatching {
                 if (Files.exists(controllerDir)) {
-                    controllerDir.toFile().deleteRecursively()
+                    controllerDir.toFile().deleteTreeNoFollow()
                 }
             }.onFailure { error ->
                 Timber.w(error, "Failed to delete controller config for $steamAppId")

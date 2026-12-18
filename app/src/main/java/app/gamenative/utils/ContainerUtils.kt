@@ -444,6 +444,9 @@ object ContainerUtils {
                 app.gamenative.display.GamescopePayload.EXPERIMENTAL_CONTAINER_EXTRA,
                 "false",
             ).toBoolean(),
+            headlessSteam = container.getExtra("headlessSteam").toBoolean(),
+            hybridX64 = container.getExtra("hybridX64").toBoolean(),
+            neuralScaleBackend = container.getExtra("neuralscaleBackend", "off"),
             fossilizeEnabled = container.getExtra(app.gamenative.shadercache.FossilizeManager.EXTRA_ENABLED).toBoolean(),
             gamescopeOutputResolution = container.getExtra(
                 GamescopeSettings.EXTRA_OUTPUT_RESOLUTION,
@@ -689,6 +692,9 @@ object ContainerUtils {
         container.setUseDRI3(containerData.useDRI3)
         container.setHdrEnabled(containerData.hdrEnabled)
         container.putExtra(GamescopeSettings.EXTRA_OUTPUT_RESOLUTION, containerData.gamescopeOutputResolution)
+        container.putExtra("headlessSteam", (containerData.launchRealSteam && containerData.headlessSteam).toString())
+        container.putExtra("hybridX64", (containerData.hybridX64 && containerData.wineVersion.contains("arm64ec", true)).toString())
+        container.putExtra("neuralscaleBackend", containerData.neuralScaleBackend)
         container.putExtra(app.gamenative.display.GamescopePayload.EXPERIMENTAL_CONTAINER_EXTRA, containerData.gamescopeExperimental.toString())
         container.putExtra(app.gamenative.shadercache.FossilizeManager.EXTRA_ENABLED, containerData.fossilizeEnabled.toString())
         Timber.d("Container set: preferredInputApi=%s, dinputMapperType=0x%02x", api, containerData.dinputMapperType)

@@ -1,5 +1,6 @@
 package app.gamenative.localgames
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import android.content.Context
 import android.content.Intent
 import app.gamenative.R
@@ -33,7 +34,7 @@ internal object BuranSysVShm {
                     try {
                         memory.deleteAll()
                     } finally {
-                        directory.deleteRecursively()
+                        directory.deleteTreeNoFollow()
                     }
                 }
             }

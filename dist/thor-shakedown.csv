@@ -1,0 +1,12 @@
+mode,trial,apk,presented_fps,p99_ms,cpu_percent_one_core,gpu_percent,startup_to_framebuffer_s,separate_motion_check_per_sec
+Winlator X11,W1,prior,118.05,8.47,121.0,20.8,5.532,117.71
+Winlator X11,W2,prior,118.06,8.47,121.3,21.0,5.692,117.71
+Winlator X11,W3,fixed,118.02,8.48,120.6,20.7,10.321,117.71
+Buran PRoot,C1,prior,59.05,16.95,118.1,15.3,7.622,59.28
+Buran PRoot,C2,prior,58.98,16.95,117.5,15.3,7.763,59.28
+Buran PRoot,C3,fixed,59.02,16.95,120.0,15.4,7.612,59.28
+BNL before,B1,prior,58.98,16.95,153.8,15.8,9.623,59.32
+BNL before,B2,prior,59.0,16.95,155.1,15.8,9.779,59.32
+BNL Glamor,F1,fixed,59.02,16.95,111.5,16.7,14.74,59.26
+BNL Glamor,F2,fixed,59.01,16.95,129.3,16.7,10.1,59.26
+BNL Glamor,F3,fixed,58.99,16.95,123.9,16.3,9.55,59.26

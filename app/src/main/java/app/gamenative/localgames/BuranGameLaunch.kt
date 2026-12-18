@@ -15,7 +15,9 @@ import app.gamenative.utils.SteamUtils
 import app.gamenative.utils.installscript.InstallScriptExecutor
 import com.winlator.container.Container
 import com.winlator.core.ProcessHelper
+import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -114,7 +116,8 @@ internal object BuranGameLaunch {
         if (!isAvailable()) return null
         val explicitClient = previouslyUsedSteam(context, appId) ||
             container?.isLaunchBionicSteam == true || container?.isLaunchRealSteam == true
-        val permitsArm64Ec = BuranInstalledProton.configuredVersion(container) != null
+        val permitsArm64Ec = selection(context, appId) == Runtime.BNL ||
+            BuranInstalledProton.configuredVersion(container) != null
         if (ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM) {
             return steamPlayIntent(context, appId, container, permitsArm64Ec, explicitClient, steamOnlineAllowed)?.apply {
                 putExtra(BURAN_SCREEN_SIZE, buranScreenSize(container?.screenSize))
@@ -177,16 +180,17 @@ internal object BuranGameLaunch {
         val launchInfo = launchInfos.firstOrNull {
             it.executable.replace('\\', '/').trim().trim('/').equals(relative, ignoreCase = true)
         }
-        val args = ProcessHelper.splitCommand(SteamUtils.launchConfigArguments(launchInfo, relative)).toList() +
-            ProcessHelper.splitCommand(container?.execArgs.orEmpty())
-        val workingDirectory = launchInfo?.workingDir.orEmpty().trim().replace('\\', '/').trimEnd('/')
-        val plugins = target.parentFile.resolve(target.nameWithoutExtension + "_Data/Plugins")
-        val steamApi = listOf(target.parentFile, root, plugins, plugins.resolve("x86"), plugins.resolve("x86_64")).any { dir ->
-            listOf("steam_api.dll", "steam_api64.dll").any { dir.resolve(it).isFile }
-        }
+        val args = app.gamenative.launch.SteamLaunchCommand.arguments(
+            SteamUtils.launchConfigArguments(launchInfo, relative), container?.execArgs.orEmpty(),
+        )
+        val workingDirectory = app.gamenative.launch.SteamLaunchCommand(
+            root.name, relative, launchInfo?.workingDir.orEmpty(),
+        ).relativeDir.replace('\\', '/').ifEmpty { "." }
+        val launcherTargets = findLauncherTargets(root, target)
+        val steamApi = hasSteamApiForGame(root, target, launcherTargets)
         // The Steam-client fallback uses the ARM64 Wine loader and WoW64 FEX for x86 guests.
         val usesArm64Ec = permitsArm64Ec || (steamOnlineAllowed && (explicitClient || steamApi))
-        return playIntent(context, appId, GameFiles(root, target), info.name, args, usesArm64Ec)?.apply {
+        return playIntent(context, appId, GameFiles(root, target), info.name, args, usesArm64Ec, launcherTargets)?.apply {
             putExtra("usesSteamClient", explicitClient)
             putExtra("hasSteamApi", steamApi)
             putExtra("steamAppId", gameId)
@@ -206,6 +210,7 @@ internal object BuranGameLaunch {
         title: String,
         args: List<String>,
         permitsArm64Ec: Boolean,
+        launcherTargets: List<File> = findLauncherTargets(files.root, files.executable),
     ): Intent? {
         val kind = files.executable.inputStream().use(WindowsExecutableInspector::inspect).kind
         if (kind != ExecutableKind.WINDOWS_64_PE &&
@@ -218,6 +223,9 @@ internal object BuranGameLaunch {
             .putExtra("executable", files.executable.relativeTo(files.root).invariantSeparatorsPath)
             .putExtra("title", title)
             .apply {
+                if (launcherTargets.isNotEmpty()) putStringArrayListExtra(
+                    "buranLauncherTargets", ArrayList(launcherTargets.map { it.relativeTo(files.root).invariantSeparatorsPath })
+                )
                 if (args.isNotEmpty()) putStringArrayListExtra("gameArguments", ArrayList(args))
             }
     }
@@ -238,6 +246,42 @@ internal object BuranGameLaunch {
             root != drive && root.toPath().startsWith(drive.toPath()) && executable.toPath().startsWith(root.toPath())
         }
     }
+}
+
+private val relativeLauncherTarget = Regex(
+    """(?<![\w./\\])\.[/\\]((?:[\w][\w .-]{0,79}[/\\]){1,5}[\w][\w .-]{0,79}\.exe)(?=[\u0000\r\n"'])""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun hasSteamApiForGame(
+    root: File, target: File, launcherTargets: List<File> = findLauncherTargets(root, target)
+): Boolean {
+    val rootPath = root.canonicalFile.toPath()
+    fun usesSteam(directory: File): Boolean {
+        return listOf("steam_api.dll", "steam_api64.dll").any { name ->
+            val file = directory.resolve(name).canonicalFile
+            file.toPath().startsWith(rootPath) && file.isFile
+        }
+    }
+
+    val plugins = target.parentFile.resolve(target.nameWithoutExtension + "_Data/Plugins")
+    return listOf(target.parentFile, root, plugins, plugins.resolve("x86"), plugins.resolve("x86_64"))
+        .any(::usesSteam) || launcherTargets.any { usesSteam(it.parentFile) }
+}
+
+internal fun findLauncherTargets(root: File, target: File): List<File> {
+    val launcher = try {
+        val bytes = ByteArray(target.length().coerceAtMost(256 * 1024).toInt())
+        DataInputStream(target.inputStream()).use { it.readFully(bytes) }
+        bytes.toString(Charsets.ISO_8859_1)
+    } catch (_: IOException) {
+        return emptyList()
+    }
+    return relativeLauncherTarget.findAll(launcher).take(32).mapNotNull { match ->
+        val reference = match.groupValues[1].replace('\\', '/')
+        val relative = target.parentFile.resolve(reference).relativeTo(root).invariantSeparatorsPath
+        resolveGameExecutable(root, relative, ignoreCase = true)
+    }.distinct().toList()
 }
 
 internal fun resolveGameExecutable(root: File, relative: String, ignoreCase: Boolean = false): File? {

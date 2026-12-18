@@ -24,9 +24,9 @@ enum class GamescopeExperiment { GL, CAP }
 
 /** Versioned gamescope payload (gamescope, XWayland, scaling clients), fetched on the first gamescope launch. */
 object GamescopePayload {
-    const val VERSION = "20261116.1"
+    const val VERSION = "20261213.3"
     const val ARCHIVE = "gamescope-gamenative-$VERSION.tzst"
-    private const val ARCHIVE_SHA256 = "5e2bf27ce8dda593297872fe5e4975112cc8d8d2b7d06fbb1149450d72ce08d9"
+    private const val ARCHIVE_SHA256 = "0d51880e753da1a1aac6e68b916873132e73d4868625ef69b828f6d8f8af955d"
     private const val STAMP = ".payload.version"
     private const val LOCATION_STAMP = ".xwayland.prefix"
     private const val XWAYLAND_BUILD_PREFIX = "/data/user/0/app.gamenative/files/gamescope"

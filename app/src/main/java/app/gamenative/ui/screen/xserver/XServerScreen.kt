@@ -82,6 +82,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
 import app.gamenative.ui.component.dialog.PhysicalControllerEditorRoute
 import app.gamenative.shadercache.FossilizeManager
+import app.gamenative.neuralscale.NeuralScalePayload
+import app.gamenative.neuralscale.NeuralScaleNpu
+import app.gamenative.neuralscale.NeuralscaleSettings
 import app.gamenative.ui.theme.PluviaTheme
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.util.applyScreenEffectsConfig
@@ -2294,7 +2297,10 @@ var win32AppWorkarounds: Win32AppWorkarounds? by remember { mutableStateOf(null)
                             val imageFs = ImageFs.find(context)
 
                             taskAffinityMask = ProcessHelper.getAffinityMask(container.getCPUList(true)).toShort().toInt()
-                            taskAffinityMaskWoW64 = ProcessHelper.getAffinityMask(container.getCPUListWoW64(true)).toShort().toInt()
+                            val wowCpus = container.getCPUListWoW64(false)
+                            taskAffinityMaskWoW64 = if (wowCpus.isNullOrBlank() || wowCpus == Container.getFallbackCPUListWoW64()) {
+                                taskAffinityMask
+                            } else ProcessHelper.getAffinityMask(wowCpus).toShort().toInt()
                             win32AppWorkarounds?.setTaskAffinityMasks(taskAffinityMask, taskAffinityMaskWoW64)
                             containerVariantChanged = hasContainerVariantChanged(container, imageFs)
                             firstTimeBoot = container.getExtra("appVersion").isEmpty() || containerVariantChanged
@@ -3110,6 +3116,13 @@ var win32AppWorkarounds: Win32AppWorkarounds? by remember { mutableStateOf(null)
                 showTouchGestureDialog = false
             },
         )
+    }
+
+    if (app.gamenative.service.HeadlessSteam.enabled(container) && activity != null && !bootToContainer) {
+        DisposableEffect(activity, appId) {
+            val keyboard = app.gamenative.service.SteamGameKeyboard.watch(activity) { showSoftKeyboard(view) }
+            onDispose { keyboard.close() }
+        }
     }
 
     if (showShooterModeDialog) {
@@ -4116,6 +4129,13 @@ private fun setupXEnvironment(
         // Set steam type for selecting appropriate box64rc
         guestProgramLauncherComponent.setSteamType(container.getSteamType())
 
+        if (!bootToContainer && !testGraphics) {
+            val install = container.drives?.let { ContainerUtils.getADrivePath(it) }?.let(::File)
+            val detector = org.buran.runtime.dotnet.DotNetCoreDetector
+            if (install != null && runCatching { detector.isDotNetCore(install) }.getOrDefault(false)) {
+                detector.DEFAULT_ENV.forEach { (key, value) -> envVars.put(key, value) }
+            }
+        }
         envVars.putAll(container.envVars)
         if (!bootToContainer && !testGraphics && gameSource == GameSource.STEAM && !container.isLaunchRealSteam) {
             val steamAppId = ContainerUtils.extractGameIdFromContainerId(appId)
@@ -4258,9 +4278,21 @@ private fun setupXEnvironment(
         environment.addComponent(VortekRendererComponent(xServer, UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.VORTEK_SERVER_PATH), options2, context))
     }
 
+    if (!bootToContainer && !testGraphics && container != null && container.containerVariant.equals(Container.BIONIC, true)) {
+        runCatching {
+            if (NeuralscaleSettings.enabled(container)) {
+                val payload = kotlinx.coroutines.runBlocking { NeuralScalePayload.ensure(context) }
+                if (NeuralscaleSettings.isNpu(NeuralscaleSettings.effectiveBackend(container, context.filesDir))) {
+                    NeuralScaleNpu.enable(payload)
+                }
+            }
+            NeuralscaleSettings.apply(container, context.filesDir, envVars, context.applicationInfo.nativeLibraryDir, context)
+        }.onFailure { Timber.w(it, "NeuralScale unavailable") }
+    }
     guestProgramLauncherComponent.envVars = envVars
 
     val gameTerminationCallback = Callback<Int> { status ->
+        NeuralScaleNpu.endSession()
         if (status != 0) {
             Timber.e("Guest program terminated with status: $status")
             onGameLaunchError?.invoke("Game terminated with error status: $status")
@@ -4351,7 +4383,7 @@ private fun setupXEnvironment(
 
     // Moved here, as guestProgramLauncherComponent.environment is setup after addComponent()
     if (container != null) {
-        if (container.isLaunchRealSteam) {
+        if (container.isLaunchRealSteam && !app.gamenative.service.HeadlessSteam.enabled(container)) {
             SteamTokenLogin(
                 steamId = PrefManager.steamUserSteamId64.toString(),
                 login = PrefManager.username,
@@ -4585,7 +4617,9 @@ private fun getWineStartCommand(
         }
 
         // Use container's configured executable path if available, otherwise auto-detect and persist
-        val exePath = if (container.executablePath.isNotEmpty()) {
+        val exePath = if (app.gamenative.service.rockstar.RockstarLaunchSupport.servesEpicCopy(context.filesDir, File(game.installPath))) {
+            app.gamenative.service.rockstar.RockstarHelperDeployment.executable(File(game.installPath))
+        } else if (container.executablePath.isNotEmpty()) {
             container.executablePath
         } else {
             val detectedPath = runBlocking {
@@ -4913,15 +4947,35 @@ private fun getWineStartCommand(
             // The native libsteamclient.so is already running in the Android process
             // and will monitor the game via nativeWaitAppExit.
             val appDirPath = SteamService.getAppDirPath(gameId)
-            val exePath = container.executablePath.ifEmpty { SteamService.getInstalledExe(gameId) }
-            val normalizedExe = exePath.replace('/', '\\').trimStart('\\')
-            val executableDir = appDirPath + "/" + exePath.substringBeforeLast("/", "")
-            guestProgramLauncherComponent.workingDir = File(executableDir)
-            Timber.i("Bionic-Steam working directory is $executableDir")
-            val gameFolderName = appDirPath.substringAfterLast('/').ifEmpty { gameId.toString() }
-            val steamArgs = SteamUtils.launchConfigArguments(appLaunchInfo, exePath)
-            "\"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\$gameFolderName\\\\$normalizedExe\"" +
-                if (steamArgs.isNotEmpty()) " $steamArgs" else ""
+            val original = container.executablePath.ifEmpty { SteamService.getInstalledExe(gameId) }
+            val install = File(appDirPath)
+            val ubisoft = app.gamenative.service.ubisoft.UbisoftLaunchSupport.isUbisoftTitle(install)
+            val exePath = when {
+                ubisoft -> app.gamenative.service.ubisoft.UbisoftHelperDeployment.EXECUTABLE
+                app.gamenative.service.rockstar.RockstarLaunchSupport.isRockstarTitle(install) ->
+                    app.gamenative.service.rockstar.RockstarHelperDeployment.executable(install)
+                else -> original
+            }
+            val originalLaunch = app.gamenative.launch.SteamLaunchCommand(
+                install.name, original, appLaunchInfo?.workingDir.orEmpty(),
+            )
+            val launch = if (exePath == original) originalLaunch else app.gamenative.launch.SteamLaunchCommand(install.name, exePath)
+            guestProgramLauncherComponent.workingDir = install.resolve(launch.relativeDir.replace('\\', '/'))
+            val originalArgs = SteamUtils.launchConfigArguments(appLaunchInfo, original)
+            val steamArgs = if (ubisoft) {
+                val args = originalLaunch.ubisoftArguments(app.gamenative.launch.SteamLaunchCommand.arguments(originalArgs))
+                app.gamenative.launch.WindowsCommandLine.format(args).replace("\\", "\\\\")
+            } else originalArgs
+            launch.command("").replace("\\", "\\\\") + if (steamArgs.isBlank()) "" else " $steamArgs"
+        } else if (app.gamenative.service.HeadlessSteam.enabled(container)) {
+            val root = File(SteamService.getAppDirPath(gameId))
+            val rockstar = app.gamenative.service.rockstar.RockstarLaunchSupport.isRockstarTitle(root)
+            val exe = if (rockstar) app.gamenative.service.rockstar.RockstarHelperDeployment.executable(root)
+                else container.executablePath.ifEmpty { SteamService.getInstalledExe(gameId) }
+            app.gamenative.service.HeadlessSteam.configure(envVars, context, gameId, root.name, exe,
+                SteamUtils.launchConfigArguments(appLaunchInfo, exe), appLaunchInfo?.workingDir.orEmpty(),
+                offline || container.isSteamOfflineMode)
+            "\"C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe\""
         } else if (container.isLaunchRealSteam) {
             // Launch Steam with the applaunch parameter to start the game
             "\"C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe\" -silent -vgui -tcp " +
@@ -6410,16 +6464,21 @@ private fun extractSteamFiles(
         val cached = File(imageFs.getFilesDir(), name)
         cached.exists() && FileUtils.contentEquals(steamExe, cached)
     }
-    if (steamExe.exists() && !installedIsBionic) return
+    val marker = File(steamExe.parentFile, ".gameplay-headless")
+    if (app.gamenative.service.HeadlessSteam.enabled(container)) {
+        val archive = File(context.filesDir, app.gamenative.service.HeadlessSteam.ARCHIVE)
+        if (steamExe.isFile && !installedIsBionic && marker.isFile && marker.readText() == archive.name) return
+        check(TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, archive, imageFs.rootDir, onExtractFileListener))
+        check(steamExe.isFile)
+        marker.writeText(archive.name)
+        return
+    }
+    if (steamExe.exists() && !installedIsBionic && !marker.exists()) return
 
     val downloaded = File(imageFs.getFilesDir(), "steam.tzst")
     Timber.i("Extracting steam.tzst")
-    TarCompressorUtils.extract(
-        TarCompressorUtils.Type.ZSTD,
-        downloaded,
-        imageFs.getRootDir(),
-        onExtractFileListener,
-    )
+    check(TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, downloaded, imageFs.rootDir, onExtractFileListener))
+    marker.delete()
 }
 
 private fun cleanupBionicSteamAssets(imageFs: ImageFs) {

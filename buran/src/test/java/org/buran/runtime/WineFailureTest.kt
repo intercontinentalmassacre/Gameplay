@@ -46,6 +46,19 @@ class WineFailureTest {
     }
 
     @Test
+    fun reportsGameAndPresentationCrashesEvenWithLaterWineNoise() {
+        for (error in listOf(
+            "wine: Unhandled page fault on read access to 00000000 at address 0C956A04",
+            "016c:err:vulkan:vkQueuePresentKHR Exception 0xc0000005 in Unix call.",
+        )) {
+            val log = temporary.newFile().apply {
+                writeText("$error\n" + "016c:err:sync:RtlLeaveCriticalSection\n".repeat(5000))
+            }
+            assertEquals("EXE завершился с кодом 3.\n$error", wineFailure("EXE", 3, log))
+        }
+    }
+
+    @Test
     fun kernel32LoadFailureKeepsItsSpecificMessage() {
         val diagnostic = "wine: could not load kernel32.dll, status c0000135"
         val log = temporary.newFile().apply { writeText(diagnostic) }

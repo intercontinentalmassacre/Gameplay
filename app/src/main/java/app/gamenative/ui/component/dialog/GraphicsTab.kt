@@ -126,6 +126,23 @@ fun GraphicsTabContent(state: ContainerConfigState, default: Boolean = false) {
                     GamescopeExperimentalSettings(state)
                 }
                 if (state.isPerContainer && Build.VERSION.SDK_INT >= 28) {
+                    if (config.wineVersion.contains("arm64ec", true)) {
+                        SettingsSwitch(
+                            colors = settingsTileColorsAlt(),
+                            title = { Text(stringResource(R.string.hybrid_x64)) },
+                            subtitle = { Text(stringResource(R.string.hybrid_x64_info)) },
+                            state = config.hybridX64,
+                            onCheckedChange = { state.config.value = state.config.value.copy(hybridX64 = it) },
+                        )
+                    }
+                    val backends = listOf("off", "auto", "fsr3_gpu", "fsr4_1_lite_gpu", "sgsr2_gpu", "fsr4_1_lite_npu")
+                    SettingsListDropdown(
+                        colors = settingsTileColorsAlt(),
+                        title = { Text("NeuralScale") },
+                        items = listOf("Off", "Auto", "FSR 3 GPU", "FSR 4.1 Lite GPU", "SGSR 2 GPU", "FSR 4.1 Lite NPU"),
+                        value = backends.indexOf(config.neuralScaleBackend).coerceAtLeast(0),
+                        onItemSelected = { state.config.value = state.config.value.copy(neuralScaleBackend = backends[it]) },
+                    )
                     SettingsSwitch(
                         colors = settingsTileColorsAlt(),
                         title = { Text(stringResource(R.string.fossilize_enabled)) },

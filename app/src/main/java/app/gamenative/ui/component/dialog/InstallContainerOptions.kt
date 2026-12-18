@@ -1,7 +1,6 @@
 package app.gamenative.ui.component.dialog
 
 import android.content.Context
-import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
@@ -97,9 +96,11 @@ internal fun InstallContainerSection(options: InstallContainerOptions) {
     if (!options.ready || !options.windows) return
     val enabled = !options.saving
     val automatic = stringResource(R.string.download_container_auto)
-    Column {
+    val profile = options.preset?.let { stringResource(it.nameRes) } ?: automatic
+    val summary = listOfNotNull(profile, options.dxvk?.let { "DXVK $it" }).joinToString(" · ")
+    ContainerAdvancedSettings(titleRes = R.string.download_container_title, summary = summary) {
         SettingsListDropdown(
-            title = { Text(stringResource(R.string.download_container_title)) },
+            title = { Text(stringResource(R.string.game_install_profile)) },
             inlineValue = true,
             items = listOf(automatic) + compatPresets.map { stringResource(it.nameRes) },
             value = compatPresets.indexOf(options.preset) + 1,

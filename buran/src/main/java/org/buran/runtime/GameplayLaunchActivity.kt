@@ -1,5 +1,6 @@
 package org.buran.runtime
 
+import org.buran.runtime.files.deleteTreeNoFollow
 import org.buran.runtime.display.GuestScreenSize
 import android.app.Activity
 import android.app.PendingIntent
@@ -34,6 +35,7 @@ internal const val GAMEPLAY_RESTART_GAME = "restartGame"
 internal const val GAMEPLAY_STEAM_APP_ID = "steamAppId"
 internal const val GAMEPLAY_STEAM_INSTALL_SCRIPTS = "buranSteamInstallScripts"
 internal const val GAMEPLAY_STEAM_LANGUAGE = "buranSteamLanguage"
+internal const val GAMEPLAY_LAUNCHER_TARGETS = "buranLauncherTargets"
 
 /** Launches a local installation and returns the Gamescope session result to Gameplay. */
 class GameplayLaunchActivity : Activity() {
@@ -129,7 +131,7 @@ class GameplayLaunchActivity : Activity() {
                 Files.move(staging.toPath(), destination.toPath(), ATOMIC_MOVE)
                 ExternalWindowsLaunch.resolve(key, destination, executable, bits)
             } finally {
-                staging.deleteRecursively()
+                staging.deleteTreeNoFollow()
             }
         }
 
@@ -193,10 +195,14 @@ class GameplayLaunchActivity : Activity() {
         val nativeLoader = intent.getBooleanExtra("bnlLaunch", false)
         val assigned = runCatching { Containers.assignedEngine(this, request.game.id, external = true) }.getOrNull()
         val engine = when {
-            assigned != null -> assigned
-            // The BNL runtime has no PRoot, so prefer the bionic Wine engine when it can take the game.
-            nativeLoader && request.game.bits == 64 && bionicSteam == null &&
-                cpu.fexSystem32 != null && WindowsProbe.runtimeAvailable(this) -> WindowsEngine.FEX
+            nativeLoader -> {
+                if (bionicSteam == null && !WindowsProbe.runtimeAvailable(this)) {
+                    fail("В сборке отсутствует Wine для BNL")
+                    return
+                }
+                WindowsEngine.FEX
+            }
+            assigned?.bits == request.game.bits -> assigned
             request.game.bits == 64 && bionicSteam == null && request.steamAppId == null &&
                 cpu.fexSystem32 != null && WindowsProbe.runtimeAvailable(this) -> WindowsEngine.FEX
             request.game.bits == 64 -> WindowsEngine.BOX64
@@ -221,6 +227,9 @@ class GameplayLaunchActivity : Activity() {
                     if (cpuBundle != null) gameIntent.putExtra(BuranCpuSelection.EXTRA, cpuBundle)
                     if (isBuranEmbedded) intent.getBundleExtra(BuranControllerInput.EXTRA)?.let {
                         gameIntent.putExtra(BuranControllerInput.EXTRA, it)
+                    }
+                    if (isBuranEmbedded) intent.getStringArrayListExtra(GAMEPLAY_LAUNCHER_TARGETS)?.let {
+                        gameIntent.putStringArrayListExtra(GAMEPLAY_LAUNCHER_TARGETS, it)
                     }
                     if (isBuranEmbedded && request.steamAppId != null) {
                         gameIntent.putExtra(GAMEPLAY_STEAM_LANGUAGE, intent.getStringExtra(GAMEPLAY_STEAM_LANGUAGE))

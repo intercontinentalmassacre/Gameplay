@@ -3,17 +3,20 @@ package org.buran.runtime.display
 import android.graphics.RectF
 import android.util.Log
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import kotlin.math.min
 
 internal class GamescopeGameWindow private constructor(
     private val x11: X11Requests,
-    private val executable: String,
-    private val desktop: Boolean
+    private val identity: GameWindowIdentity,
+    private val desktop: Boolean,
 ) : AutoCloseable {
     private val root = x11.root
     private var lastFocus = ""
     private val focusAtom = x11.internAtom("GAMESCOPE_FOCUSED_WINDOW")
     private val typeAtom = x11.internAtom("_NET_WM_WINDOW_TYPE")
+    private val pidAtom = x11.internAtom("_NET_WM_PID")
     private val normalAtom = x11.internAtom("_NET_WM_WINDOW_TYPE_NORMAL")
 
     data class Content(val source: RectF, val width: Int, val height: Int)
@@ -62,13 +65,24 @@ internal class GamescopeGameWindow private constructor(
             Log.i("BuranWindow", description)
             lastFocus = description
         }
-        if (classes.any { it.equals(executable, ignoreCase = true) } && isMainWindow(focus)) return focus to null
+        if (matches(focus, classes) && isMainWindow(focus)) return focus to null
         if (!desktop || classes.none { it.equals("explorer.exe", ignoreCase = true) }) return null
 
         // Wine uses the explorer window as the virtual root for its application windows.
         return children(focus).lastOrNull { child ->
-            windowClasses(child).any { it.equals(executable, ignoreCase = true) } && isMainWindow(child)
+            matches(child, windowClasses(child)) && isMainWindow(child)
         }?.let { it to focus }
+    }
+
+    private fun matches(window: Int, classes: List<String>): Boolean = identity.matches(classes) workingDirectory@{
+        val pid = x11.property(window, pidAtom, 6) // CARDINAL
+            ?.takeIf { it.get(1).toInt() == 32 && it.getInt(8) == 6 && it.getInt(16) == 1 }
+            ?.getInt(32)?.takeIf { it > 0 } ?: return@workingDirectory null
+        try {
+            Files.readSymbolicLink(File("/proc/$pid/cwd").toPath()).takeIf { it.isAbsolute }?.toFile()
+        } catch (_: IOException) {
+            null // The window's process may have exited or its cwd may be inaccessible.
+        }
     }
 
     fun presentWindows(): Set<Int> {
@@ -119,10 +133,10 @@ internal class GamescopeGameWindow private constructor(
         private const val OUTPUT_WIDTH = 1280f
         private const val OUTPUT_HEIGHT = 720f
 
-        fun open(path: File, cookie: ByteArray, executable: String, desktop: Boolean): GamescopeGameWindow {
+        fun open(path: File, cookie: ByteArray, identity: GameWindowIdentity, desktop: Boolean): GamescopeGameWindow {
             val x11 = X11Requests.open(path, cookie)
             return try {
-                GamescopeGameWindow(x11, executable.substringAfterLast('/').substringAfterLast('\\'), desktop)
+                GamescopeGameWindow(x11, identity, desktop)
             } catch (error: Exception) {
                 x11.close()
                 throw error

@@ -482,15 +482,23 @@ wlroots logging (or a small patch to defer the ready callback) rather than more 
 accepting. That keeps the debugging loop short and does not depend on Gamescope.'s
 timing.
 
-What is still missing before this can carry a game: screen capture is unavailable
-because `pipewire: pw_loop_new failed` (the runtime rootfs ships `libpipewire` but no
-`/usr/share/pipewire` config, modules or SPA plugins, so it cannot initialise), glamor
-falls back to software acceleration (the GBM backend cannot open a device), and the
-guest environment (Vulkan ICD, DRI and input plumbing) that the PRoot path builds is
-not assembled yet. A 12-second soak keeps the session alive with a single Xwayland
-start and no restarts. `BNL_TRACE=1` keeps
-the socket trace in `BNL_SHM_DIR/trace.log`. The PRoot graphics path remains the
-production one.
+### Checking Xwayland glamor on Thor
+
+The native session sets up the Turnip ICD and Mesa driver paths. On KGSL,
+`MESA_LOADER_DRIVER_OVERRIDE=zink` alone can still leave EGL on llvmpipe
+after a failed device probe. Xwayland rejects that renderer and disables
+glamor. The launcher sets `GALLIUM_DRIVER=zink` for Xwayland so the retry
+also uses Zink. An initial `ZINK: failed to choose pdev` can still appear.
+
+With a game running in BNL Gamescope on a connected debug device, run
+`python buran/bnl/check_glamor.py` from the repository root. Pass the
+package name as an argument if it differs from `app.gameplay.debug`.
+The check looks for a glamor fallback, verifies Turnip in the Xwayland
+process and queries DRI3 on the authenticated X11 socket.
+
+PipeWire capture remains unavailable because the runtime rootfs ships
+`libpipewire` without the configuration, modules or SPA plugins it needs.
+`BNL_TRACE=1` keeps the socket trace in `BNL_SHM_DIR/trace.log`.
 
 ## Steam login without PRoot
 

@@ -58,14 +58,14 @@ internal class GamescopePresentFrames private constructor(
     }
 
     companion object {
-        fun open(path: File, cookie: ByteArray, executable: String, desktop: Boolean): GamescopePresentFrames? {
+        fun open(path: File, cookie: ByteArray, identity: GameWindowIdentity, desktop: Boolean): GamescopePresentFrames? {
             val events = X11Requests.open(path, cookie)
             try {
                 val opcode = events.queryExtension("Present") ?: run {
                     events.close()
                     return null
                 }
-                val window = GamescopeGameWindow.open(path, cookie, executable, desktop)
+                val window = GamescopeGameWindow.open(path, cookie, identity, desktop)
                 try {
                     // Kotlin has finished reading this event connection. Rust owns the duplicated
                     // descriptor and is its only reader; Kotlin still writes subscriptions.

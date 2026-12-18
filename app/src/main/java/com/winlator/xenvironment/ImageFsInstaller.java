@@ -250,6 +250,16 @@ public abstract class ImageFsInstaller {
 
     private static void chmod(File f) { if (f.exists()) FileUtils.chmod(f, 0755);}
 
+    public static boolean needsInstall(ImageFs imageFs, String variant) {
+        return !imageFs.isValid() || imageFs.getVersion() < LATEST_VERSION || !variant.equals(imageFs.getVariant())
+                || (Container.BIONIC.equals(variant) && !hasBionicXcb(imageFs.getRootDir()));
+    }
+
+    static boolean hasBionicXcb(File root) {
+        File xcb = new File(root, "usr/lib/libxcb.so");
+        return xcb.isFile() && xcb.length() > 0;
+    }
+
     public static Future<Boolean> installIfNeededFuture(final Context context, AssetManager assetManager, Container container, Callback<Integer> onProgress) {
         ImageFs imageFs = ImageFs.find(context);
         String wineVersion = container.getWineVersion();
@@ -257,7 +267,7 @@ public abstract class ImageFsInstaller {
             Log.w("ImageFsInstaller", "Failed to migrate legacy directories before installation.");
             return Executors.newSingleThreadExecutor().submit(() -> false);
         }
-        if (!imageFs.isValid() || imageFs.getVersion() < LATEST_VERSION || !imageFs.getVariant().equals(container.getContainerVariant())) {
+        if (needsInstall(imageFs, container.getContainerVariant())) {
             Log.d("ImageFsInstaller", "Installing image from assets");
             return installFromAssetsFuture(
                     context,

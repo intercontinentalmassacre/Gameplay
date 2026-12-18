@@ -23,6 +23,26 @@ class ImageFsInstallerTest {
     private val filesDir = context.filesDir
     private val sharedDir = File(filesDir, "imagefs_shared")
 
+    @Test
+    fun currentBionicImageWithMissingOrEmptyXcbNeedsRepair() {
+        val root = Files.createTempDirectory(filesDir.toPath(), "image-repair").toFile()
+        try {
+            val image = ImageFs.find(root)
+            val variant = com.winlator.container.Container.BIONIC
+            image.createImgVersionFile(ImageFsInstaller.LATEST_VERSION.toInt())
+            image.createVariantFile(variant)
+            val xcb = root.resolve("usr/lib/libxcb.so")
+            assertTrue(ImageFsInstaller.needsInstall(image, variant))
+            xcb.parentFile.mkdirs()
+            xcb.createNewFile()
+            assertTrue(ImageFsInstaller.needsInstall(image, variant))
+            xcb.writeText("library")
+            assertFalse(ImageFsInstaller.needsInstall(image, variant))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @After
     fun tearDown() {
         sharedDir.deleteRecursively()

@@ -57,7 +57,9 @@ object BionicSteamAssetsDependency : LaunchDependency {
 
     private val BUNDLED_LSTEAMCLIENT_WINE = setOf(
         "proton-11.0-2-x86_64-13",
+        "proton-11.0-3-x86_64-3",
         "proton-11.0-2-arm64ec-13",
+        "proton-11.0-3-arm64ec-3",
     )
 
     // Only the explicit archive mapping establishes compatibility, not the major-version heuristic.
@@ -74,7 +76,9 @@ object BionicSteamAssetsDependency : LaunchDependency {
         "proton-11.0-1-x86_64-1" to STEAM_EXE_PROTON11,
         "proton-11.0-1-arm64ec-1" to STEAM_EXE_PROTON11,
         "proton-11.0-2-x86_64-13" to STEAM_EXE_PROTON11,
+        "proton-11.0-3-x86_64-3" to STEAM_EXE_PROTON11,
         "proton-11.0-2-arm64ec-13" to STEAM_EXE_PROTON11,
+        "proton-11.0-3-arm64ec-3" to STEAM_EXE_PROTON11,
     )
 
     /** Filename of the steam.exe helper (server asset + filesDir cache) for this container. */
@@ -122,7 +126,7 @@ object BionicSteamAssetsDependency : LaunchDependency {
      * (it's set later in XServerScreen via setWinePath), so we resolve it
      * the same way XServerScreen does — through WineInfo.fromIdentifier.
      */
-    private fun wineInstallDir(context: Context, container: Container): File {
+    internal fun wineInstallDir(context: Context, container: Container): File {
         val contentsManager = ContentsManager(context).also { it.syncContents() }
         val wineInfo = WineInfo.fromIdentifier(context, contentsManager, container.wineVersion)
         val path = wineInfo.path
